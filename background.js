@@ -5,39 +5,113 @@
 // CONFIG
 // ============================================================
 const CLIENT_ID = '52425761794-hscs6mnmcl10lt132qr62520ob07sc6c.apps.googleusercontent.com';
-const SCOPES = 'https://www.googleapis.com/auth/gmail.readonly';
+const SCOPES = [
+  'https://www.googleapis.com/auth/gmail.readonly',
+  'https://www.googleapis.com/auth/userinfo.email'
+].join(' ');
 const REDIRECT_URL = chrome.identity.getRedirectURL();
+console.log('OTP Filler redirect URL:', REDIRECT_URL); // Debug: verify this matches GCP
 const GMAIL_API = 'https://www.googleapis.com/gmail/v1/users/me';
+const USERINFO_API = 'https://www.googleapis.com/oauth2/v3/userinfo';
+const OTP_KEYWORDS = [
+  'verification code', 'login code', 'security code', 'temporary code',
+  'one-time code', 'passcode', 'confirmation code', 'verification',
+  'verify', 'otp', 'pin', 'token', 'code', 'temporary', 'confirm',
+  'magic link'
+];
+const ALPHA_CODE_FALSE_POSITIVES = new Set([
+  'login', 'magic', 'click', 'email', 'notion', 'google', 'verify',
+  'signin', 'signon', 'continue', 'account', 'secure', 'security',
+  'password', 'support', 'thanks', 'hello', 'team', 'apple', 'microsoft'
+]);
+const SITE_TOKEN_STOPWORDS = new Set([
+  'www', 'app', 'apps', 'auth', 'login', 'signin', 'sign', 'account',
+  'accounts', 'dashboard', 'home', 'web', 'mail', 'beta', 'staging',
+  'prod', 'test', 'admin', 'support', 'help', 'docs', 'com', 'net',
+  'org', 'io', 'co', 'ai', 'dev', 'so', 'enter', 'verification',
+  'verify', 'code', 'security', 'temporary', 'continue', 'welcome',
+  'password', 'magic'
+]);
 
-const POLL_FAST_INTERVAL = 3000;   // 3s for first 15s
-const POLL_SLOW_INTERVAL = 5000;   // 5s after
-const POLL_FAST_DURATION = 15000;  // fast phase lasts 15s
-const POLL_TIMEOUT = 180000;       // 3 minutes total
+const POLL_INTERVALS_MS = [
+  2000, 3000, 5000, 8000, 13000, 21000, 30000
+];
+const POLL_TIMEOUT = 8 * 60 * 1000; // 8 minutes total
 const MAX_RETRY = 3;
+const SEEN_MESSAGE_CACHE_LIMIT = 250;
 
 // ============================================================
 // STATE
 // ============================================================
 const activePorts = new Map(); // tabId -> port
 const pollTimers = new Map();  // tabId -> timeoutId
+const pollStates = new Map();  // tabId -> poll session data
 
 // ============================================================
 // OAUTH
 // ============================================================
-async function getAccessToken() {
-  const token = await chrome.storage.session.get('gmail_token');
-  if (token.gmail_token) {
-    return token.gmail_token;
-  }
-  return launchOAuthFlow();
+async function getConnectedAccounts() {
+  const { gmail_accounts = [] } = await chrome.storage.session.get('gmail_accounts');
+  return Array.isArray(gmail_accounts)
+    ? gmail_accounts.filter(account => account?.email && account?.token)
+    : [];
 }
 
-async function launchOAuthFlow() {
+async function saveConnectedAccounts(accounts) {
+  await chrome.storage.session.set({ gmail_accounts: accounts });
+}
+
+async function upsertConnectedAccount(account) {
+  const accounts = await getConnectedAccounts();
+  const nextAccounts = [
+    account,
+    ...accounts.filter(existing => existing.email !== account.email)
+  ];
+  await saveConnectedAccounts(nextAccounts);
+  updatePopupBadge('');
+  return nextAccounts;
+}
+
+async function removeConnectedAccount(email) {
+  const accounts = await getConnectedAccounts();
+  const nextAccounts = accounts.filter(account => account.email !== email);
+  await saveConnectedAccounts(nextAccounts);
+  if (!nextAccounts.length) {
+    updatePopupBadge('!');
+  }
+  return nextAccounts;
+}
+
+async function fetchAccountProfile(accessToken) {
+  const res = await fetch(USERINFO_API, {
+    headers: { Authorization: `Bearer ${accessToken}` }
+  });
+
+  if (!res.ok) {
+    throw new Error(`Failed to fetch user profile (${res.status})`);
+  }
+
+  const profile = await res.json();
+  if (!profile.email) {
+    throw new Error('Google account email missing from profile response');
+  }
+
+  return {
+    email: profile.email.toLowerCase(),
+    displayName: profile.name || profile.email
+  };
+}
+
+async function launchOAuthFlow(loginHint = '') {
   const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   authUrl.searchParams.set('client_id', CLIENT_ID);
   authUrl.searchParams.set('response_type', 'token');
   authUrl.searchParams.set('redirect_uri', REDIRECT_URL);
   authUrl.searchParams.set('scope', SCOPES);
+  authUrl.searchParams.set('prompt', 'select_account consent');
+  if (loginHint) {
+    authUrl.searchParams.set('login_hint', loginHint);
+  }
 
   try {
     const redirectResult = await chrome.identity.launchWebAuthFlow({
@@ -53,8 +127,22 @@ async function launchOAuthFlow() {
       throw new Error('No access token in redirect');
     }
 
-    await chrome.storage.session.set({ gmail_token: accessToken });
-    return accessToken;
+    const profile = await fetchAccountProfile(accessToken);
+    const accounts = await upsertConnectedAccount({
+      email: profile.email,
+      displayName: profile.displayName,
+      token: accessToken,
+      connectedAt: Date.now()
+    });
+
+    updatePopupBadge('');
+    return {
+      account: {
+        email: profile.email,
+        displayName: profile.displayName
+      },
+      accounts
+    };
   } catch (err) {
     console.error('OAuth failed:', err.message);
     updatePopupBadge('!');
@@ -62,49 +150,56 @@ async function launchOAuthFlow() {
   }
 }
 
-async function clearTokenAndRetry() {
-  await chrome.storage.session.remove('gmail_token');
-  return launchOAuthFlow();
+async function ensureConnectedAccounts() {
+  const accounts = await getConnectedAccounts();
+  if (accounts.length > 0) {
+    return accounts;
+  }
+
+  const connectResult = await launchOAuthFlow();
+  return connectResult?.accounts || [];
 }
 
 // ============================================================
 // GMAIL API
 // ============================================================
-async function fetchRecentMessages(token) {
-  const url = `${GMAIL_API}/messages?q=newer_than:2m&maxResults=5`;
+async function fetchRecentMessages(account) {
+  // NOTE: Gmail search uses h=hours, d=days, m=MONTHS (no minutes option)
+  const url = `${GMAIL_API}/messages?q=newer_than:1h&maxResults=15`;
   const res = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}` }
+    headers: { Authorization: `Bearer ${account.token}` }
   });
 
   if (res.status === 401) {
-    const newToken = await clearTokenAndRetry();
-    if (!newToken) return null;
-    const retry = await fetch(url, {
-      headers: { Authorization: `Bearer ${newToken}` }
-    });
-    if (!retry.ok) return null;
-    return retry.json();
+    console.warn('Gmail token expired for account:', account.email);
+    await removeConnectedAccount(account.email);
+    return null;
   }
 
   if (res.status === 403) {
-    console.warn('Gmail API rate limit or forbidden');
+    console.warn('Gmail API rate limit or forbidden for account:', account.email);
     return null;
   }
 
   if (!res.ok) {
-    console.error('Gmail API error:', res.status);
+    console.error('Gmail API error:', res.status, 'account:', account.email);
     return null;
   }
 
   return res.json();
 }
 
-async function fetchMessageDetail(token, messageId) {
+async function fetchMessageDetail(account, messageId) {
   const url = `${GMAIL_API}/messages/${messageId}?format=full`;
   try {
     const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}` }
+      headers: { Authorization: `Bearer ${account.token}` }
     });
+    if (res.status === 401) {
+      console.warn('Gmail token expired while fetching detail for account:', account.email);
+      await removeConnectedAccount(account.email);
+      return null;
+    }
     if (!res.ok) return null;
     return res.json();
   } catch {
@@ -182,67 +277,230 @@ function getSubject(message) {
   return subjectHeader?.value || '';
 }
 
-// Check if message subject looks like it might contain an OTP
-function isPromisingMessage(message) {
-  const subject = getSubject(message).toLowerCase();
-  const otpKeywords = [
-    'verif', 'code', 'otp', 'one-time', 'passcode', 'pin',
-    'confirm', 'security', 'login', 'sign in', 'sign-in',
-    'authenticate', 'two-factor', '2fa', 'mfa'
-  ];
-  return otpKeywords.some(kw => subject.includes(kw));
+function getSenderEmail(message) {
+  const fromHeader = message?.payload?.headers?.find(
+    h => h.name.toLowerCase() === 'from'
+  );
+  if (!fromHeader) return '';
+
+  const match = fromHeader.value.match(/<([^>]+)>/);
+  return (match ? match[1] : fromHeader.value).trim().toLowerCase();
 }
 
-function extractCode(bodyText) {
-  if (!bodyText) return null;
+function decodeHtmlEntities(text) {
+  return text
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(Number.parseInt(n, 16)));
+}
 
-  // Strip HTML tags
-  const text = bodyText.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n));
+function normalizeText(text) {
+  if (!text) return '';
 
-  const OTP_KEYWORDS = [
-    'code', 'otp', 'verification', 'verify', 'one-time',
-    'passcode', 'pin', 'token', 'password'
+  return decodeHtmlEntities(
+    text
+      .replace(/<(?:br|\/p|\/div|\/li|\/tr|\/h\d)>/gi, '\n')
+      .replace(/<[^>]*>/g, ' ')
+  )
+    .replace(/\r/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n[ \t]+/g, '\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function getMessageText(message) {
+  // Combine subject, snippet, and decoded body so extraction works even when
+  // the best token only appears in one representation of the email.
+  return normalizeText([
+    getSubject(message),
+    message?.snippet || '',
+    getMessageBody(message)
+  ].filter(Boolean).join('\n'));
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function getKeywordMatches(text) {
+  const pattern = OTP_KEYWORDS
+    .slice()
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRegExp)
+    .join('|');
+
+  return [...text.matchAll(new RegExp(pattern, 'gi'))];
+}
+
+function getSiteTokens(pageContext = {}) {
+  const tokens = new Set();
+
+  for (const token of pageContext.siteTokens || []) {
+    const normalized = token.trim().toLowerCase();
+    if (normalized.length >= 3 && !SITE_TOKEN_STOPWORDS.has(normalized) && !/^\d+$/.test(normalized)) {
+      tokens.add(normalized);
+    }
+  }
+
+  for (const token of (pageContext.hostname || '').split('.')) {
+    const normalized = token.trim().toLowerCase();
+    if (normalized.length >= 3 && !SITE_TOKEN_STOPWORDS.has(normalized) && !/^\d+$/.test(normalized)) {
+      tokens.add(normalized);
+    }
+  }
+
+  for (const token of ((pageContext.title || '').toLowerCase().match(/[a-z0-9]+/g) || [])) {
+    if (token.length >= 4 && !SITE_TOKEN_STOPWORDS.has(token) && !/^\d+$/.test(token)) {
+      tokens.add(token);
+    }
+  }
+
+  return [...tokens];
+}
+
+function isPromisingMessage(message, messageText = '') {
+  const haystack = normalizeText([
+    getSubject(message),
+    message?.snippet || '',
+    messageText
+  ].join(' ')).toLowerCase();
+
+  return OTP_KEYWORDS.some(keyword => haystack.includes(keyword.toLowerCase()));
+}
+
+function getLineAt(text, index) {
+  const start = text.lastIndexOf('\n', index) + 1;
+  const end = text.indexOf('\n', index);
+  return text.slice(start, end === -1 ? text.length : end).trim();
+}
+
+function isStandaloneCode(text, code) {
+  return new RegExp(`(?:^|\\n)\\s*${escapeRegExp(code)}\\s*(?:\\n|$)`, 'i').test(text);
+}
+
+function isAlphaOnlyCodeCandidate(code, text, index, keywordMatches) {
+  if (!/^[A-Za-z]{5,8}$/.test(code)) return false;
+  if (!/[a-z]/.test(code)) return false; // reject all-caps words
+  if (ALPHA_CODE_FALSE_POSITIVES.has(code.toLowerCase())) return false;
+  if (!isStandaloneCode(text, code)) return false;
+  if (getLineAt(text, index) !== code) return false;
+
+  return nearestKeywordDistance(index, keywordMatches) <= 80;
+}
+
+function nearestKeywordDistance(index, keywordMatches) {
+  if (!keywordMatches.length) return Number.POSITIVE_INFINITY;
+
+  let minDistance = Number.POSITIVE_INFINITY;
+  for (const match of keywordMatches) {
+    const distance = Math.abs((match.index || 0) - index);
+    if (distance < minDistance) {
+      minDistance = distance;
+    }
+  }
+  return minDistance;
+}
+
+function scoreCodeCandidate(code, index, text, keywordMatches) {
+  let score = 0;
+  const line = getLineAt(text, index).toLowerCase();
+  const hasLetters = /[a-z]/i.test(code);
+  const hasDigits = /\d/.test(code);
+  const distance = nearestKeywordDistance(index, keywordMatches);
+  const isAlphaOnly = /^[A-Za-z]+$/.test(code);
+
+  if (hasLetters && hasDigits) score += 45;
+  else if (isAlphaOnly) score += /[A-Z]/.test(code) ? 24 : 14;
+  else if (/^\d{3,4}-\d{3,4}$/.test(code)) score += 40;
+  else if (/^\d+$/.test(code)) score += 35;
+
+  if (code.length === 6) score += 20;
+  else if (code.length >= 4 && code.length <= 8) score += 12;
+
+  if (distance <= 16) score += 50;
+  else if (distance <= 48) score += 35;
+  else if (distance <= 100) score += 20;
+
+  if (OTP_KEYWORDS.some(keyword => line.includes(keyword.toLowerCase()))) {
+    score += 25;
+  }
+
+  if (isStandaloneCode(text, code)) {
+    score += 30;
+  }
+
+  const occurrences = [...text.matchAll(new RegExp(`\\b${escapeRegExp(code)}\\b`, 'g'))].length;
+  if (occurrences > 1) {
+    score += 8;
+  }
+
+  return score;
+}
+
+function extractCode(messageText) {
+  if (!messageText) return null;
+
+  const text = normalizeText(messageText);
+  const keywordMatches = getKeywordMatches(text);
+  const candidates = new Map();
+  const patterns = [
+    {
+      regex: /\b(\d{3,4}[-\s]\d{3,4})\b/g,
+      normalize: value => value.replace(/[-\s]+/g, '')
+    },
+    {
+      regex: /\b(\d{4,8})\b/g,
+      normalize: value => value
+    },
+    {
+      regex: /\b([A-Za-z0-9]{4,10})\b/g,
+      normalize: value => value
+    }
   ];
 
-  // Strategy 1: Keyword-adjacent digit match
-  // Find keywords, then look for 4-8 digit sequences within 100 chars
-  for (const keyword of OTP_KEYWORDS) {
-    const kwRegex = new RegExp(keyword, 'gi');
-    let kwMatch;
-    while ((kwMatch = kwRegex.exec(text)) !== null) {
-      const start = Math.max(0, kwMatch.index - 100);
-      const end = Math.min(text.length, kwMatch.index + keyword.length + 100);
-      const window = text.substring(start, end);
+  for (const { regex, normalize } of patterns) {
+    for (const match of text.matchAll(regex)) {
+      const rawCode = match[1];
+      const code = normalize(rawCode).replace(/\s+/g, '');
+      const index = match.index || 0;
 
-      const digitMatches = [...window.matchAll(/\b(\d{4,8})\b/g)];
-      for (const dm of digitMatches) {
-        const code = dm[1];
-        if (isFalsePositive(code, window, dm.index)) continue;
-        return code;
+      if (/^[A-Za-z]+$/.test(code) && !isAlphaOnlyCodeCandidate(code, text, index, keywordMatches)) {
+        continue;
+      }
+      if (isFalsePositive(code, text, index)) continue;
+
+      const key = `${code}:${index}`;
+      if (!candidates.has(key)) {
+        candidates.set(key, {
+          code,
+          score: scoreCodeCandidate(code, index, text, keywordMatches)
+        });
       }
     }
   }
 
-  // Strategy 2: If exactly one 4-8 digit sequence exists, use it
-  const allDigits = [...text.matchAll(/\b(\d{4,8})\b/g)];
-  const validDigits = allDigits.filter(
-    dm => !isFalsePositive(dm[1], text, dm.index)
-  );
-  if (validDigits.length === 1) {
-    return validDigits[0][1];
-  }
-
-  return null;
+  const ranked = [...candidates.values()].sort((a, b) => b.score - a.score);
+  return ranked[0]?.score >= 55 ? ranked[0] : null;
 }
 
 function isFalsePositive(code, context, position) {
-  // Date patterns: MM/DD/YYYY, DD/MM/YYYY, YYYY-MM-DD
-  const before = context.substring(Math.max(0, position - 5), position);
-  const after = context.substring(position + code.length, position + code.length + 5);
+  const lowerCode = code.toLowerCase();
 
-  if (/[\/\-]/.test(before.slice(-1)) || /^[\/\-]/.test(after)) return true;
+  if (/^[A-Za-z]+$/.test(code) && ALPHA_CODE_FALSE_POSITIVES.has(lowerCode)) return true;
+  if (/^(https?|www|html5|css3|utf8|utf-8|gmail|google|notion|apple)$/i.test(lowerCode)) return true;
+
+  // Date patterns: MM/DD/YYYY, DD/MM/YYYY, YYYY-MM-DD
+  const before = context.substring(Math.max(0, position - 50), position);
+  const after = context.substring(position + code.length, position + code.length + 50);
+  const localBefore = before.substring(Math.max(0, before.length - 5));
+  const localAfter = after.substring(0, 5);
+
+  if (/[\/\-]/.test(localBefore.slice(-1)) || /^[\/\-]/.test(localAfter)) return true;
 
   // Order numbers: preceded by # or "order"
   if (/#\s*$/.test(before) || /order\s*#?\s*$/i.test(context.substring(Math.max(0, position - 20), position))) return true;
@@ -260,32 +518,150 @@ function isFalsePositive(code, context, position) {
   // Year: exactly 4 digits in 19xx or 20xx range
   if (code.length === 4 && /^(19|20)\d{2}$/.test(code)) return true;
 
+  // Skip tokens that are obviously part of URLs, email addresses, or MIME metadata
+  const surrounding = (before + after).toLowerCase();
+  if (/[=@]/.test(localBefore.slice(-1)) || /^[=@]/.test(localAfter)) return true;
+  if (/https?:\/\/|www\.|href|src=|charset|boundary|reply-to|content-type|utm_/.test(surrounding)) return true;
+  if (/[./?&_%]/.test(localBefore.slice(-1)) || /^[./?&_%]/.test(localAfter)) return true;
+
   return false;
+}
+
+function scoreSiteMatch(message, messageText, pageContext) {
+  const siteTokens = getSiteTokens(pageContext);
+  if (!siteTokens.length) return 0;
+
+  const senderName = getSenderName(message).toLowerCase();
+  const senderEmail = getSenderEmail(message);
+  const senderDomain = senderEmail.split('@')[1] || '';
+  const subject = getSubject(message).toLowerCase();
+  const body = messageText.toLowerCase();
+  let score = 0;
+
+  for (const token of siteTokens) {
+    const exactToken = new RegExp(`\\b${escapeRegExp(token)}\\b`, 'i');
+
+    if (exactToken.test(senderDomain) || exactToken.test(senderName)) score += 60;
+    else if (senderDomain.includes(token) || senderName.includes(token)) score += 45;
+
+    if (exactToken.test(subject)) score += 35;
+    if (exactToken.test(body)) score += 15;
+  }
+
+  return score;
+}
+
+function buildMessageCandidate(message, pageContext, account) {
+  const messageText = getMessageText(message);
+  const codeMatch = extractCode(messageText);
+
+  if (!codeMatch) {
+    return null;
+  }
+
+  const emailTimestamp = Number.parseInt(message.internalDate || '0', 10);
+  const ageMs = emailTimestamp ? Date.now() - emailTimestamp : Number.POSITIVE_INFINITY;
+  const siteScore = scoreSiteMatch(message, messageText, pageContext);
+  const promising = isPromisingMessage(message, messageText);
+  const recencyScore = ageMs <= 2 * 60 * 1000 ? 20 : ageMs <= 10 * 60 * 1000 ? 10 : 0;
+  // The winning email is not just "latest code-like message". It should also
+  // look like a verification email and match the site the user is currently on.
+  const totalScore = codeMatch.score + siteScore + recencyScore + (promising ? 30 : 0);
+
+  return {
+    code: codeMatch.code,
+    codeScore: codeMatch.score,
+    sender: getSenderName(message),
+    accountEmail: account.email,
+    accountLabel: account.displayName || account.email,
+    siteScore,
+    totalScore,
+    promising,
+    emailTimestamp
+  };
+}
+
+function getPublicAccounts(accounts) {
+  return accounts.map(account => ({
+    email: account.email,
+    displayName: account.displayName || account.email,
+    connectedAt: account.connectedAt || 0
+  }));
+}
+
+function createPollState(tabId, fieldTimestamp, pageContext = {}, startTime = Date.now(), attempt = 0) {
+  const state = {
+    tabId,
+    fieldTimestamp,
+    startTime,
+    pageContext,
+    attempt,
+    seenMessages: new Map()
+  };
+  pollStates.set(tabId, state);
+  return state;
+}
+
+async function persistPollState(tabId) {
+  const state = pollStates.get(tabId);
+  if (!state) return;
+
+  await chrome.storage.session.set({
+    [`poll_${tabId}`]: {
+      tabId,
+      fieldTimestamp: state.fieldTimestamp,
+      startTime: state.startTime,
+      pageContext: state.pageContext,
+      attempt: state.attempt
+    }
+  });
+}
+
+function cacheSeenMessage(state, cacheKey, entry) {
+  state.seenMessages.set(cacheKey, entry);
+
+  while (state.seenMessages.size > SEEN_MESSAGE_CACHE_LIMIT) {
+    const oldestKey = state.seenMessages.keys().next().value;
+    state.seenMessages.delete(oldestKey);
+  }
+}
+
+function getPollIntervalMs(attempt) {
+  return POLL_INTERVALS_MS[Math.min(attempt, POLL_INTERVALS_MS.length - 1)];
+}
+
+async function disconnectGmail() {
+  for (const tabId of [...pollTimers.keys()]) {
+    stopPolling(tabId);
+  }
+
+  pollStates.clear();
+  const allStorage = await chrome.storage.session.get(null);
+  const pollKeys = Object.keys(allStorage).filter(key => key.startsWith('poll_'));
+  await chrome.storage.session.remove(['gmail_accounts', 'lastFill', ...pollKeys]);
+  updatePopupBadge('');
 }
 
 // ============================================================
 // POLLING
 // ============================================================
-async function startPolling(tabId, fieldTimestamp) {
-  const token = await getAccessToken();
-  if (!token) {
+async function startPolling(tabId, fieldTimestamp, pageContext = {}) {
+  const accounts = await ensureConnectedAccounts();
+  if (!accounts.length) {
     chrome.tabs.sendMessage(tabId, { type: 'otp-error', error: 'auth_failed' }).catch(() => {});
     return;
   }
 
-  // Save poll state for service worker recovery
-  await chrome.storage.session.set({
-    [`poll_${tabId}`]: {
-      tabId,
-      fieldTimestamp,
-      startTime: Date.now()
-    }
-  });
-
-  pollLoop(tabId, fieldTimestamp, Date.now(), 0);
+  createPollState(tabId, fieldTimestamp, pageContext);
+  await persistPollState(tabId);
+  pollLoop(tabId, 0);
 }
 
-async function pollLoop(tabId, fieldTimestamp, startTime, retryCount) {
+async function pollLoop(tabId, retryCount) {
+  const state = pollStates.get(tabId);
+  if (!state) return;
+
+  const { fieldTimestamp, startTime, pageContext } = state;
   const elapsed = Date.now() - startTime;
 
   // Timeout check
@@ -295,10 +671,10 @@ async function pollLoop(tabId, fieldTimestamp, startTime, retryCount) {
     return;
   }
 
-  const token = await getAccessToken();
-  if (!token) {
+  const accounts = await getConnectedAccounts();
+  if (!accounts.length) {
     if (retryCount < MAX_RETRY) {
-      scheduleNext(tabId, fieldTimestamp, startTime, retryCount + 1, elapsed);
+      scheduleNext(tabId, retryCount + 1);
       return;
     }
     chrome.tabs.sendMessage(tabId, { type: 'otp-error', error: 'auth_failed' }).catch(() => {});
@@ -307,52 +683,105 @@ async function pollLoop(tabId, fieldTimestamp, startTime, retryCount) {
   }
 
   try {
-    const listResult = await fetchRecentMessages(token);
-    if (!listResult?.messages?.length) {
-      scheduleNext(tabId, fieldTimestamp, startTime, 0, elapsed);
-      return;
-    }
+    const candidates = [];
+    let sawMessages = false;
 
-    // Pre-filter: only fetch full body for promising messages
-    for (const msg of listResult.messages) {
-      const metadata = await fetchMessageDetail(token, msg.id);
-      if (!metadata) continue;
+    for (const account of accounts) {
+      const listResult = await fetchRecentMessages(account);
+      console.log(
+        '[OTP Filler BG] Gmail messages.list result:',
+        account.email,
+        listResult?.messages?.length || 0,
+        'messages'
+      );
 
-      // Check if subject looks promising before parsing body
-      // For efficiency, skip non-OTP-looking emails
-      const subject = getSubject(metadata);
-      const isPromising = isPromisingMessage(metadata);
+      if (!listResult?.messages?.length) {
+        continue;
+      }
 
-      // If not promising by subject, check if it's the only recent message
-      // (some services send OTP with generic subjects)
-      if (!isPromising && listResult.messages.length > 1) continue;
+      sawMessages = true;
 
-      const body = getMessageBody(metadata);
-      const code = extractCode(body);
+      for (const msg of listResult.messages) {
+        const cacheKey = `${account.email}:${msg.id}`;
+        const cached = state.seenMessages.get(cacheKey);
 
-      if (code) {
-        const sender = getSenderName(metadata);
-        chrome.tabs.sendMessage(tabId, {
-          type: 'otp-code',
-          code,
-          sender
-        }).catch(() => {});
+        if (cached) {
+          if (!cached.tooOld && cached.candidate) {
+            candidates.push(cached.candidate);
+          }
+          continue;
+        }
 
-        // Save last fill info for popup
-        await chrome.storage.session.set({
-          lastFill: { code: code.substring(0, 2) + '****', sender, time: Date.now() }
+        const metadata = await fetchMessageDetail(account, msg.id);
+        if (!metadata) continue;
+
+        const subject = getSubject(metadata);
+        const emailTimestamp = Number.parseInt(metadata.internalDate || '0', 10);
+        const tooOld = emailTimestamp < (fieldTimestamp - 30000); // 30s grace period
+        console.log(
+          '[OTP Filler BG] Message:',
+          subject,
+          '| account:',
+          account.email,
+          '| age:',
+          Math.round((Date.now() - emailTimestamp) / 1000),
+          's ago',
+          tooOld ? '(TOO OLD, skipping)' : ''
+        );
+
+        const candidate = tooOld ? null : buildMessageCandidate(metadata, pageContext, account);
+        cacheSeenMessage(state, cacheKey, {
+          emailTimestamp,
+          tooOld,
+          candidate
         });
 
-        stopPolling(tabId);
-        return;
+        console.log(
+          '[OTP Filler BG] Candidate:',
+          candidate ? `${candidate.codeScore}/${candidate.siteScore}/${candidate.totalScore}` : 'none'
+        );
+
+        if (candidate) {
+          candidates.push(candidate);
+        }
       }
     }
 
-    scheduleNext(tabId, fieldTimestamp, startTime, 0, elapsed);
+    if (!sawMessages) {
+      scheduleNext(tabId, 0);
+      return;
+    }
+
+    // Pick the highest-scoring candidate across recent emails so unrelated
+    // codes from other services do not win just because they arrived later.
+    const bestCandidate = candidates
+      .sort((a, b) => b.totalScore - a.totalScore || b.emailTimestamp - a.emailTimestamp)[0];
+
+    if (bestCandidate) {
+      chrome.tabs.sendMessage(tabId, {
+        type: 'otp-code',
+        code: bestCandidate.code,
+        sender: bestCandidate.sender
+      }).catch(() => {});
+
+      await chrome.storage.session.set({
+        lastFill: {
+          code: bestCandidate.code.substring(0, 2) + '****',
+          sender: bestCandidate.sender,
+          accountEmail: bestCandidate.accountEmail,
+          time: Date.now()
+        }
+      });
+
+      stopPolling(tabId);
+      return;
+    }
+
+    scheduleNext(tabId, 0);
   } catch (err) {
     console.error('Poll error:', err.message);
     if (retryCount < MAX_RETRY) {
-      scheduleNext(tabId, fieldTimestamp, startTime, retryCount + 1, elapsed);
+      scheduleNext(tabId, retryCount + 1);
     } else {
       chrome.tabs.sendMessage(tabId, { type: 'otp-error', error: 'gmail_unavailable' }).catch(() => {});
       stopPolling(tabId);
@@ -360,9 +789,15 @@ async function pollLoop(tabId, fieldTimestamp, startTime, retryCount) {
   }
 }
 
-function scheduleNext(tabId, fieldTimestamp, startTime, retryCount, elapsed) {
-  const interval = elapsed < POLL_FAST_DURATION ? POLL_FAST_INTERVAL : POLL_SLOW_INTERVAL;
-  const timer = setTimeout(() => pollLoop(tabId, fieldTimestamp, startTime, retryCount), interval);
+function scheduleNext(tabId, retryCount) {
+  const state = pollStates.get(tabId);
+  if (!state) return;
+
+  const interval = getPollIntervalMs(state.attempt);
+  state.attempt += 1;
+  persistPollState(tabId).catch(() => {});
+
+  const timer = setTimeout(() => pollLoop(tabId, retryCount), interval);
   pollTimers.set(tabId, timer);
 }
 
@@ -370,6 +805,7 @@ function stopPolling(tabId) {
   const timer = pollTimers.get(tabId);
   if (timer) clearTimeout(timer);
   pollTimers.delete(tabId);
+  pollStates.delete(tabId);
   chrome.storage.session.remove(`poll_${tabId}`).catch(() => {});
 }
 
@@ -399,15 +835,39 @@ chrome.runtime.onConnect.addListener((port) => {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'otp-field-found') {
     const tabId = sender.tab?.id;
+    console.log('[OTP Filler BG] otp-field-found from tab:', tabId, 'url:', sender.tab?.url, 'upgrade:', message.isUpgrade);
     if (!tabId) return;
+    const pageContext = message.pageContext || {
+      url: sender.tab?.url || '',
+      hostname: (() => {
+        try {
+          return new URL(sender.tab?.url || '').hostname;
+        } catch {
+          return '';
+        }
+      })(),
+      title: sender.tab?.title || '',
+      siteTokens: []
+    };
+
+    // If this is an upgrade (better OTP field found), restart polling with fresh timestamp
+    if (message.isUpgrade && pollTimers.has(tabId)) {
+      console.log('[OTP Filler BG] Upgrade detected, restarting poll for tab', tabId);
+      stopPolling(tabId);
+      startPolling(tabId, message.timestamp || Date.now(), pageContext);
+      sendResponse({ status: 'polling_restarted' });
+      return;
+    }
 
     // Don't start duplicate polls
     if (pollTimers.has(tabId)) {
+      console.log('[OTP Filler BG] Already polling for tab', tabId);
       sendResponse({ status: 'already_polling' });
       return;
     }
 
-    startPolling(tabId, message.timestamp || Date.now());
+    console.log('[OTP Filler BG] Starting poll for tab', tabId);
+    startPolling(tabId, message.timestamp || Date.now(), pageContext);
     sendResponse({ status: 'polling_started' });
   }
 
@@ -417,9 +877,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === 'get-status') {
-    chrome.storage.session.get(['gmail_token', 'lastFill']).then(data => {
+    chrome.storage.session.get(['lastFill']).then(async data => {
+      const accounts = await getConnectedAccounts();
       sendResponse({
-        connected: !!data.gmail_token,
+        connected: accounts.length > 0,
+        accounts: getPublicAccounts(accounts),
         lastFill: data.lastFill || null
       });
     });
@@ -427,8 +889,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === 'connect-gmail') {
-    launchOAuthFlow().then(token => {
-      sendResponse({ success: !!token });
+    launchOAuthFlow().then(async result => {
+      const accounts = await getConnectedAccounts();
+      sendResponse({
+        success: !!result,
+        accounts: getPublicAccounts(accounts)
+      });
+    });
+    return true;
+  }
+
+  if (message.type === 'disconnect-gmail') {
+    disconnectGmail().then(() => {
+      sendResponse({ success: true });
+    }).catch(() => {
+      sendResponse({ success: false });
     });
     return true;
   }
@@ -444,7 +919,14 @@ chrome.runtime.onStartup.addListener(async () => {
     if (key.startsWith('poll_') && value.tabId) {
       const elapsed = Date.now() - value.startTime;
       if (elapsed < POLL_TIMEOUT) {
-        pollLoop(value.tabId, value.fieldTimestamp, value.startTime, 0);
+        createPollState(
+          value.tabId,
+          value.fieldTimestamp,
+          value.pageContext || {},
+          value.startTime,
+          value.attempt || 0
+        );
+        pollLoop(value.tabId, 0);
       } else {
         chrome.storage.session.remove(key).catch(() => {});
       }
@@ -452,23 +934,8 @@ chrome.runtime.onStartup.addListener(async () => {
   }
 });
 
-// Register content scripts programmatically
-chrome.runtime.onInstalled.addListener(async () => {
-  try {
-    await chrome.scripting.registerContentScripts([{
-      id: 'otp-detector',
-      matches: ['*://*/*'],
-      js: ['content.js'],
-      runAt: 'document_idle',
-      allFrames: true
-    }]);
-  } catch (err) {
-    // Script may already be registered
-    if (!err.message?.includes('already registered')) {
-      console.error('Failed to register content script:', err);
-    }
-  }
-});
+// Content scripts are declared in manifest.json (static injection).
+// No need for registerContentScripts — manifest handles it reliably.
 
 // ============================================================
 // POPUP BADGE

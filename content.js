@@ -4,14 +4,45 @@
 (() => {
   // Guard against double-injection
   if (window.__otpFillerInjected) return;
+  if (window.top !== window) return;
   window.__otpFillerInjected = true;
 
   // ============================================================
   // CONFIG
   // ============================================================
   const OBSERVER_DEBOUNCE_MS = 100;
-  const OBSERVER_TIMEOUT_MS = 10000;
+  const OBSERVER_TIMEOUT_MS = 60000; // 60s — SPAs can show OTP fields much later
   const TOAST_DURATION_MS = 3000;
+  const HIGH_CONFIDENCE_FIELD_SCORE = 60;
+  const OTP_NEARBY_PATTERNS = [
+    /verification/i,
+    /verify/i,
+    /enter (?:the )?(?:login )?code/i,
+    /one[- ]?time/i,
+    /otp/i,
+    /security code/i,
+    /confirmation code/i,
+    /passcode/i,
+    /digit code/i,
+    /login code/i,
+    /temporary .*code/i,
+    /sent (?:you )?a code/i,
+    /check your email/i,
+    /emailed you/i,
+    /sent to your email/i,
+    /sign[ -]?up code/i,
+    /login with email/i,
+    /paste (?:the |your )?code/i,
+    /code we sent/i,
+    /use the code/i,
+    /magic link/i
+  ];
+  const PAGE_TOKEN_STOPWORDS = new Set([
+    'www', 'app', 'apps', 'auth', 'login', 'signin', 'sign', 'account',
+    'accounts', 'dashboard', 'home', 'www2', 'web', 'mail', 'beta',
+    'staging', 'prod', 'test', 'admin', 'support', 'help', 'docs',
+    'com', 'net', 'org', 'io', 'co', 'ai', 'dev', 'so'
+  ]);
 
   // ============================================================
   // STATE
@@ -20,10 +51,27 @@
   let port = null;
   let observer = null;
   let observerTimer = null;
+  let fieldScore = 0; // Track the score of the current best field
 
   // ============================================================
   // OTP FIELD DETECTION
   // ============================================================
+  // The page context is sent to the background worker so Gmail results can be
+  // ranked against the current site when multiple verification emails arrive.
+  function getPageContext() {
+    const hostname = window.location.hostname.toLowerCase();
+    const siteTokens = hostname.split('.')
+      .map(token => token.trim().toLowerCase())
+      .filter(token => token.length >= 3 && !PAGE_TOKEN_STOPWORDS.has(token));
+
+    return {
+      url: window.location.href,
+      hostname,
+      title: document.title || '',
+      siteTokens: [...new Set(siteTokens)]
+    };
+  }
+
   function scoreInput(input) {
     // Skip hidden, disabled, or already-filled inputs
     if (input.type === 'hidden' || input.disabled || input.readOnly) return 0;
@@ -47,20 +95,21 @@
     }
 
     // Tier 3: maxlength heuristic
-    const maxLen = parseInt(input.maxLength);
+    const maxLen = Number.parseInt(input.maxLength, 10);
     if (maxLen >= 4 && maxLen <= 8 && (input.type === 'text' || input.type === 'number' || input.type === 'tel')) {
       score += 15;
     }
 
     // Tier 4: nearby text boost
     const nearbyText = getNearbyText(input).toLowerCase();
-    const otpTextPatterns = [
-      'verification', 'verify', 'enter code', 'enter your code',
-      'one-time', 'otp', 'security code', 'confirmation code',
-      'passcode', 'enter the code', 'digit code'
-    ];
-    if (otpTextPatterns.some(p => nearbyText.includes(p))) {
+    if (OTP_NEARBY_PATTERNS.some(pattern => pattern.test(nearbyText))) {
       score += 30;
+    }
+
+    // Tier 5: placeholder text hint
+    const placeholder = (input.placeholder || '').toLowerCase();
+    if (/code|otp|verify|paste/i.test(placeholder)) {
+      score += 25;
     }
 
     return score;
@@ -86,29 +135,10 @@
     if (input.placeholder) texts.push(input.placeholder);
 
     // Check aria-label
-    if (input.ariaLabel) texts.push(input.ariaLabel);
+    const ariaLabel = input.getAttribute('aria-label');
+    if (ariaLabel) texts.push(ariaLabel);
 
     return texts.join(' ');
-  }
-
-  function findOTPField() {
-    const inputs = document.querySelectorAll('input');
-    let bestInput = null;
-    let bestScore = 0;
-
-    for (const input of inputs) {
-      const score = scoreInput(input);
-      if (score > bestScore) {
-        bestScore = score;
-        bestInput = input;
-      }
-    }
-
-    // Minimum threshold: score must be >= 30
-    if (bestScore >= 30 && bestInput) {
-      return bestInput;
-    }
-    return null;
   }
 
   // ============================================================
@@ -126,7 +156,8 @@
               connectPort();
               chrome.runtime.sendMessage({
                 type: 'otp-field-found',
-                timestamp: Date.now()
+                timestamp: Date.now(),
+                pageContext: getPageContext()
               }).catch(() => {});
             }
           }, 1000);
@@ -272,11 +303,7 @@
     observer = new MutationObserver(() => {
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
-        const field = findOTPField();
-        if (field) {
-          onFieldFound(field);
-          stopObserver();
-        }
+        scanForField();
       }, OBSERVER_DEBOUNCE_MS);
     });
 
@@ -300,30 +327,134 @@
     }
   }
 
+  function disconnectFlow(notifyBackground = true) {
+    if (notifyBackground) {
+      chrome.runtime.sendMessage({ type: 'otp-disconnect' }).catch(() => {});
+    }
+
+    if (port) {
+      try {
+        port.disconnect();
+      } catch {
+        // Ignore disconnect errors from torn-down runtimes.
+      }
+      port = null;
+    }
+
+    otpField = null;
+    fieldScore = 0;
+    stopObserver();
+  }
+
   // ============================================================
   // FIELD FOUND HANDLER
   // ============================================================
-  function onFieldFound(field) {
+  function onFieldFound(field, score) {
+    const isUpgrade = !!otpField; // Was there a previous field?
     otpField = field;
+    fieldScore = score || 0;
+    console.log('[OTP Filler] Sending otp-field-found to background...', isUpgrade ? '(UPGRADE from previous field)' : '');
     connectPort();
 
     chrome.runtime.sendMessage({
       type: 'otp-field-found',
-      timestamp: Date.now()
-    }).catch(() => {});
+      timestamp: Date.now(),
+      isUpgrade, // Tell background to restart polling with fresh timestamp
+      pageContext: getPageContext()
+    }).then(response => {
+      console.log('[OTP Filler] Background responded:', response);
+    }).catch(err => {
+      console.error('[OTP Filler] Failed to reach background:', err.message);
+    });
+
+    // For multi-step flows: keep watching for an even better field
+    // (e.g., email input found first, then OTP input appears on step 2)
+    // Only stop observing if we have a very high-confidence field
+    if (score < HIGH_CONFIDENCE_FIELD_SCORE) {
+      console.log('[OTP Filler] Score < 60, keeping observer alive for potential upgrade...');
+      startObserver();
+    }
   }
 
   // ============================================================
   // INIT
   // ============================================================
+  function scanForField() {
+    if (otpField && !document.contains(otpField)) {
+      // SPAs often replace the old form node entirely. Reset so a fresh field
+      // can be detected and re-announced to the background worker.
+      otpField = null;
+      fieldScore = 0;
+    }
+
+    const allInputs = document.querySelectorAll('input');
+    let bestInput = null;
+    let bestScore = 0;
+
+    allInputs.forEach(inp => {
+      const score = scoreInput(inp);
+      if (score > bestScore) {
+        bestScore = score;
+        bestInput = inp;
+      }
+    });
+
+    // Only act if we found a qualifying field
+    if (bestScore >= 30 && bestInput) {
+      // If we already have a field, only upgrade if the new one scores higher
+      // This handles multi-step logins: email input found first, then code input appears
+      if (otpField && bestScore <= fieldScore) {
+        return true; // Already have an equal-or-better field
+      }
+
+      // Skip if this is the exact same DOM element we already found
+      if (otpField && bestInput === otpField) {
+        return true;
+      }
+
+      console.log('[OTP Filler] OTP field found! Score:', bestScore, '| el:', bestInput.name || bestInput.id || bestInput.type);
+      onFieldFound(bestInput, bestScore);
+      if (bestScore >= HIGH_CONFIDENCE_FIELD_SCORE) {
+        stopObserver();
+      } else {
+        // Keep watching low-confidence matches because multi-step auth flows
+        // often render a better input after the first candidate appears.
+        startObserver();
+      }
+      return true;
+    }
+    return false;
+  }
+
   function init() {
-    const field = findOTPField();
-    if (field) {
-      onFieldFound(field);
-    } else {
-      // No field found yet — watch for dynamic additions
+    console.log('[OTP Filler] content.js loaded on:', window.location.href);
+
+    if (!scanForField()) {
+      console.log('[OTP Filler] No OTP field found yet, watching for changes...');
       startObserver();
     }
+
+    // SPA navigation: re-scan when the URL changes (pushState/popstate)
+    let lastUrl = location.href;
+    const urlObserver = new MutationObserver(() => {
+      if (location.href !== lastUrl) {
+        lastUrl = location.href;
+        console.log('[OTP Filler] SPA navigation detected:', lastUrl);
+        // Reset state for new "page"
+        disconnectFlow(true);
+        // Small delay for the new page to render
+        setTimeout(() => {
+          if (!scanForField()) {
+            startObserver();
+          }
+        }, 500);
+      }
+    });
+    urlObserver.observe(document.body, { childList: true, subtree: true });
+
+    window.addEventListener('pagehide', () => {
+      disconnectFlow(true);
+    });
   }
 
   // Run on document_idle (page is loaded)

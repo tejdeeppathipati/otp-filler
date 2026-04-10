@@ -3,99 +3,411 @@
 <head>
   <meta charset="utf-8">
   <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    body {
-      width: 280px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background: #1a1a2e;
-      color: #e0e0e0;
-      padding: 16px;
+    :root {
+      --bg-top: #07111e;
+      --bg-bottom: #0a0f1a;
+      --panel: rgba(12, 22, 38, 0.88);
+      --panel-border: rgba(143, 227, 255, 0.12);
+      --text: #f5f7fb;
+      --muted: #8d98aa;
+      --accent-cyan: #38d6ff;
+      --accent-lime: #b9ff3b;
+      --accent-blue: #2f7cff;
     }
-    .header {
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      width: 336px;
+      min-height: 448px;
+      position: relative;
+      overflow: hidden;
+      font-family: "Avenir Next", "Segoe UI Variable", "Segoe UI", sans-serif;
+      background:
+        radial-gradient(circle at top left, rgba(56, 214, 255, 0.24), transparent 38%),
+        radial-gradient(circle at 88% 12%, rgba(185, 255, 59, 0.16), transparent 26%),
+        linear-gradient(180deg, var(--bg-top), var(--bg-bottom));
+      color: var(--text);
+      padding: 18px;
+    }
+
+    body::before,
+    body::after {
+      content: "";
+      position: absolute;
+      border-radius: 999px;
+      filter: blur(28px);
+      opacity: 0.8;
+      pointer-events: none;
+    }
+
+    body::before {
+      width: 120px;
+      height: 120px;
+      top: -32px;
+      right: -20px;
+      background: rgba(47, 124, 255, 0.24);
+    }
+
+    body::after {
+      width: 140px;
+      height: 140px;
+      bottom: -64px;
+      left: -34px;
+      background: rgba(185, 255, 59, 0.12);
+    }
+
+    .shell {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .hero {
+      padding: 16px;
+      border-radius: 24px;
+      background: linear-gradient(145deg, rgba(14, 26, 46, 0.94), rgba(10, 16, 28, 0.9));
+      border: 1px solid var(--panel-border);
+      box-shadow:
+        0 18px 48px rgba(0, 0, 0, 0.32),
+        inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    }
+
+    .hero-top {
       display: flex;
       align-items: center;
+      gap: 14px;
+      margin-bottom: 12px;
+    }
+
+    .brand-mark {
+      width: 46px;
+      height: 46px;
+      flex-shrink: 0;
+      position: relative;
+      border-radius: 15px;
+      background: linear-gradient(135deg, #39e0ff, #2f7cff 52%, #b9ff3b);
+      box-shadow:
+        0 16px 28px rgba(28, 127, 255, 0.28),
+        inset 0 1px 0 rgba(255, 255, 255, 0.3);
+    }
+
+    .brand-mark::before {
+      content: "";
+      position: absolute;
+      inset: 2px;
+      border-radius: 13px;
+      background:
+        radial-gradient(circle at 30% 28%, rgba(56, 214, 255, 0.28), transparent 26%),
+        linear-gradient(160deg, #07111d, #0b1730);
+    }
+
+    .brand-pill,
+    .brand-beam,
+    .brand-spark {
+      position: absolute;
+      display: block;
+      z-index: 1;
+    }
+
+    .brand-pill {
+      width: 21px;
+      height: 10px;
+      left: 11px;
+      top: 19px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #35d4ff, #b9ff3b);
+      box-shadow: 0 0 16px rgba(53, 212, 255, 0.35);
+    }
+
+    .brand-beam {
+      width: 18px;
+      height: 4px;
+      top: 15px;
+      left: 18px;
+      border-radius: 999px;
+      background: #f5f8ff;
+      transform: rotate(-42deg);
+      box-shadow: 0 0 12px rgba(255, 255, 255, 0.32);
+    }
+
+    .brand-spark {
+      width: 8px;
+      height: 8px;
+      top: 10px;
+      right: 9px;
+      border-radius: 50%;
+      background: #c9ff61;
+      box-shadow: 0 0 12px rgba(201, 255, 97, 0.5);
+    }
+
+    .eyebrow {
+      margin-bottom: 4px;
+      color: #8eb6d8;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+    }
+
+    .hero h1 {
+      font-family: "Avenir Next Condensed", "Avenir Next", "Segoe UI Variable", sans-serif;
+      font-size: 29px;
+      line-height: 0.95;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      color: #f9fbff;
+    }
+
+    .hero p {
+      margin-top: 10px;
+      color: #9facc1;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
+    .status-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 0 2px;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
       gap: 8px;
-      margin-bottom: 16px;
-    }
-    .header h1 {
-      font-size: 15px;
+      padding: 8px 12px;
+      border-radius: 999px;
+      background: rgba(9, 20, 36, 0.78);
+      border: 1px solid rgba(143, 227, 255, 0.14);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+      color: #dce9ff;
+      font-size: 12px;
       font-weight: 600;
-      color: #fff;
     }
-    .dot {
+
+    .status-dot {
       width: 8px;
       height: 8px;
       border-radius: 50%;
       flex-shrink: 0;
+      box-shadow: 0 0 10px currentColor;
     }
-    .dot.connected { background: #2ecc71; }
-    .dot.disconnected { background: #e74c3c; }
-    .status {
-      font-size: 12px;
-      color: #888;
-      margin-bottom: 12px;
-    }
-    .last-fill {
-      background: #16213e;
-      border-radius: 8px;
-      padding: 10px 12px;
-      margin-bottom: 12px;
-      font-size: 12px;
-    }
-    .last-fill .label {
-      color: #888;
-      margin-bottom: 4px;
-    }
-    .last-fill .value {
-      color: #fff;
+
+    .status-dot.connected { background: #7dff6c; color: #7dff6c; }
+    .status-dot.disconnected { background: #ff698d; color: #ff698d; }
+
+    .status-note {
+      color: #7f8ca1;
+      font-size: 11px;
       font-weight: 500;
+      text-align: right;
     }
+
+    .panel {
+      background: var(--panel);
+      border-radius: 22px;
+      border: 1px solid var(--panel-border);
+      padding: 14px;
+      box-shadow:
+        0 12px 24px rgba(0, 0, 0, 0.18),
+        inset 0 1px 0 rgba(255, 255, 255, 0.03);
+      backdrop-filter: blur(12px);
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .panel-kicker {
+      color: #7f90a8;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+
+    .panel-count,
+    .panel-meta {
+      color: #a9c3df;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .accounts-list {
+      display: grid;
+      gap: 10px;
+    }
+
+    .account-card {
+      display: grid;
+      grid-template-columns: 36px minmax(0, 1fr);
+      gap: 10px;
+      align-items: center;
+      padding: 11px 12px;
+      border-radius: 16px;
+      background: linear-gradient(180deg, rgba(14, 28, 48, 0.96), rgba(9, 17, 30, 0.92));
+      border: 1px solid rgba(140, 206, 255, 0.1);
+    }
+
+    .account-badge {
+      width: 36px;
+      height: 36px;
+      display: grid;
+      place-items: center;
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 700;
+      color: #04101b;
+      background: linear-gradient(135deg, var(--accent-start), var(--accent-end));
+      box-shadow: 0 8px 18px rgba(0, 0, 0, 0.18);
+    }
+
+    .account-name {
+      color: #f6f9ff;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.2;
+      margin-bottom: 2px;
+    }
+
+    .account-email {
+      color: #8ea4be;
+      font-size: 12px;
+      line-height: 1.35;
+      word-break: break-word;
+    }
+
+    .last-code {
+      font-family: "Avenir Next Condensed", "Avenir Next", "Segoe UI Variable", sans-serif;
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      color: #f7fbff;
+      margin-bottom: 6px;
+    }
+
+    .last-source {
+      color: #a5b4c7;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
+    .actions {
+      display: grid;
+      gap: 10px;
+    }
+
     .btn {
       display: block;
       width: 100%;
-      padding: 10px;
       border: none;
-      border-radius: 8px;
-      font-size: 13px;
-      font-weight: 500;
+      border-radius: 18px;
+      padding: 14px 16px;
       cursor: pointer;
-      transition: background 0.2s;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      transition:
+        transform 0.18s ease,
+        box-shadow 0.18s ease,
+        opacity 0.18s ease,
+        background 0.18s ease,
+        color 0.18s ease;
     }
+
+    .btn:disabled {
+      cursor: default;
+      opacity: 0.72;
+      transform: none;
+    }
+
     .btn-primary {
-      background: #3498db;
-      color: #fff;
+      color: #04111d;
+      background: linear-gradient(135deg, #38d6ff, #2f7cff 55%, #b9ff3b);
+      box-shadow:
+        0 18px 28px rgba(47, 124, 255, 0.22),
+        inset 0 1px 0 rgba(255, 255, 255, 0.38);
     }
-    .btn-primary:hover { background: #2980b9; }
+
+    .btn-primary:hover:not(:disabled) {
+      transform: translateY(-1px);
+      box-shadow:
+        0 22px 32px rgba(47, 124, 255, 0.28),
+        inset 0 1px 0 rgba(255, 255, 255, 0.42);
+    }
+
     .btn-secondary {
-      background: transparent;
-      color: #888;
-      font-size: 11px;
-      margin-top: 8px;
+      color: #a2b1c2;
+      background: rgba(8, 18, 32, 0.72);
+      border: 1px solid rgba(143, 227, 255, 0.12);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
     }
-    .btn-secondary:hover { color: #aaa; }
+
+    .btn-secondary:hover:not(:disabled) {
+      transform: translateY(-1px);
+      color: #dbeaff;
+      background: rgba(11, 24, 42, 0.86);
+    }
+
     .hidden { display: none; }
   </style>
 </head>
 <body>
-  <div class="header">
-    <div class="dot" id="statusDot"></div>
-    <h1>OTP Filler</h1>
-  </div>
+  <main class="shell">
+    <section class="hero">
+      <div class="hero-top">
+        <div class="brand-mark" aria-hidden="true">
+          <span class="brand-pill"></span>
+          <span class="brand-beam"></span>
+          <span class="brand-spark"></span>
+        </div>
+        <div>
+          <div class="eyebrow">Verification Autopilot</div>
+          <h1>OTP Filler</h1>
+        </div>
+      </div>
+      <p id="statusText">Checking your connection and waiting for the next verification flow.</p>
+    </section>
 
-  <div class="status" id="statusText">Checking...</div>
+    <div class="status-row">
+      <div class="status-pill">
+        <span class="status-dot disconnected" id="statusDot"></span>
+        <span id="statusBadgeText">Offline</span>
+      </div>
+      <div class="status-note" id="statusNote">Event-driven polling</div>
+    </div>
 
-  <div class="last-fill hidden" id="lastFillBox">
-    <div class="label">Last filled</div>
-    <div class="value" id="lastFillText"></div>
-  </div>
+    <section class="panel hidden" id="accountsBox">
+      <div class="panel-header">
+        <span class="panel-kicker">Connected Inboxes</span>
+        <span class="panel-count" id="accountsCount">0 live</span>
+      </div>
+      <div class="accounts-list" id="accountsList"></div>
+    </section>
 
-  <button class="btn btn-primary hidden" id="connectBtn">Connect Gmail</button>
+    <section class="panel hidden" id="lastFillBox">
+      <div class="panel-header">
+        <span class="panel-kicker">Latest Fill</span>
+        <span class="panel-meta" id="lastFillTime">just now</span>
+      </div>
+      <div class="last-code" id="lastFillCode"></div>
+      <div class="last-source" id="lastFillSource"></div>
+    </section>
 
-  <div id="connectedInfo" class="hidden">
-    <div class="status" style="color: #2ecc71;">Gmail connected. Codes will fill automatically.</div>
-  </div>
-
-  <button class="btn btn-secondary" id="disconnectBtn">Disconnect Gmail</button>
+    <div class="actions">
+      <button class="btn btn-primary" id="connectBtn">Connect Gmail</button>
+      <button class="btn btn-secondary hidden" id="disconnectBtn">Disconnect All Gmail</button>
+    </div>
+  </main>
 
   <script src="popup.js"></script>
 </body>

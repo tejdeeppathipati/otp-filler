@@ -1,13 +1,11 @@
 {
   "manifest_version": 3,
   "name": "OTP Filler",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Zero-click email verification code autofill from Gmail",
   "permissions": [
     "identity",
-    "scripting",
-    "storage",
-    "activeTab"
+    "storage"
   ],
   "background": {
     "service_worker": "background.js"
@@ -25,6 +23,13 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
+  "content_scripts": [
+    {
+      "matches": ["*://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
   "host_permissions": [
     "https://www.googleapis.com/*"
   ]
