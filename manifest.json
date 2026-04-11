@@ -5,7 +5,9 @@
   "description": "Zero-click email verification code autofill from Gmail",
   "permissions": [
     "identity",
-    "storage"
+    "storage",
+    "clipboardWrite",
+    "clipboardRead"
   ],
   "background": {
     "service_worker": "background.js"

@@ -4,190 +4,95 @@
   <meta charset="utf-8">
   <style>
     :root {
-      --bg-top: #07111e;
-      --bg-bottom: #0a0f1a;
-      --panel: rgba(12, 22, 38, 0.88);
-      --panel-border: rgba(143, 227, 255, 0.12);
-      --text: #f5f7fb;
-      --muted: #8d98aa;
-      --accent-cyan: #38d6ff;
-      --accent-lime: #b9ff3b;
-      --accent-blue: #2f7cff;
+      --bg: #eef1f5;
+      --panel: #ffffff;
+      --panel-soft: #f9fafc;
+      --ink: #10141a;
+      --muted: #6b7788;
+      --muted-strong: #495465;
+      --line: #d9e0e7;
+      --line-strong: #c9d1db;
+      --shadow: 0 20px 42px rgba(18, 24, 38, 0.10);
+      --shadow-soft: 0 10px 24px rgba(18, 24, 38, 0.05);
+      --success: #afff52;
     }
 
     * { margin: 0; padding: 0; box-sizing: border-box; }
 
+    html, body {
+      color: var(--ink);
+      background: var(--bg);
+      font-family: "Avenir Next", "SF Pro Rounded", "Segoe UI Variable", sans-serif;
+    }
+
     body {
-      width: 336px;
-      min-height: 448px;
-      position: relative;
-      overflow: hidden;
-      font-family: "Avenir Next", "Segoe UI Variable", "Segoe UI", sans-serif;
-      background:
-        radial-gradient(circle at top left, rgba(56, 214, 255, 0.24), transparent 38%),
-        radial-gradient(circle at 88% 12%, rgba(185, 255, 59, 0.16), transparent 26%),
-        linear-gradient(180deg, var(--bg-top), var(--bg-bottom));
-      color: var(--text);
-      padding: 18px;
+      width: 360px;
+      padding: 6px;
     }
 
-    body::before,
-    body::after {
-      content: "";
-      position: absolute;
-      border-radius: 999px;
-      filter: blur(28px);
-      opacity: 0.8;
-      pointer-events: none;
-    }
-
-    body::before {
-      width: 120px;
-      height: 120px;
-      top: -32px;
-      right: -20px;
-      background: rgba(47, 124, 255, 0.24);
-    }
-
-    body::after {
-      width: 140px;
-      height: 140px;
-      bottom: -64px;
-      left: -34px;
-      background: rgba(185, 255, 59, 0.12);
+    .popup {
+      background: linear-gradient(180deg, #f2f5f8, #ebeff4);
+      border: 1px solid #d6dde6;
+      border-radius: 34px;
+      box-shadow: var(--shadow);
+      padding: 14px;
     }
 
     .shell {
-      position: relative;
-      z-index: 1;
       display: flex;
       flex-direction: column;
-      gap: 14px;
+      gap: 12px;
     }
 
     .hero {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 26px;
       padding: 16px;
-      border-radius: 24px;
-      background: linear-gradient(145deg, rgba(14, 26, 46, 0.94), rgba(10, 16, 28, 0.9));
-      border: 1px solid var(--panel-border);
-      box-shadow:
-        0 18px 48px rgba(0, 0, 0, 0.32),
-        inset 0 1px 0 rgba(255, 255, 255, 0.04);
+      box-shadow: var(--shadow-soft);
     }
 
     .hero-top {
       display: flex;
-      align-items: center;
-      gap: 14px;
-      margin-bottom: 12px;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
     }
 
-    .brand-mark {
-      width: 46px;
-      height: 46px;
-      flex-shrink: 0;
-      position: relative;
-      border-radius: 15px;
-      background: linear-gradient(135deg, #39e0ff, #2f7cff 52%, #b9ff3b);
-      box-shadow:
-        0 16px 28px rgba(28, 127, 255, 0.28),
-        inset 0 1px 0 rgba(255, 255, 255, 0.3);
+    .brand {
+      min-width: 0;
     }
 
-    .brand-mark::before {
-      content: "";
-      position: absolute;
-      inset: 2px;
-      border-radius: 13px;
-      background:
-        radial-gradient(circle at 30% 28%, rgba(56, 214, 255, 0.28), transparent 26%),
-        linear-gradient(160deg, #07111d, #0b1730);
-    }
-
-    .brand-pill,
-    .brand-beam,
-    .brand-spark {
-      position: absolute;
-      display: block;
-      z-index: 1;
-    }
-
-    .brand-pill {
-      width: 21px;
-      height: 10px;
-      left: 11px;
-      top: 19px;
-      border-radius: 999px;
-      background: linear-gradient(90deg, #35d4ff, #b9ff3b);
-      box-shadow: 0 0 16px rgba(53, 212, 255, 0.35);
-    }
-
-    .brand-beam {
-      width: 18px;
-      height: 4px;
-      top: 15px;
-      left: 18px;
-      border-radius: 999px;
-      background: #f5f8ff;
-      transform: rotate(-42deg);
-      box-shadow: 0 0 12px rgba(255, 255, 255, 0.32);
-    }
-
-    .brand-spark {
-      width: 8px;
-      height: 8px;
-      top: 10px;
-      right: 9px;
-      border-radius: 50%;
-      background: #c9ff61;
-      box-shadow: 0 0 12px rgba(201, 255, 97, 0.5);
-    }
-
-    .eyebrow {
-      margin-bottom: 4px;
-      color: #8eb6d8;
-      font-size: 10px;
-      font-weight: 700;
-      letter-spacing: 0.18em;
-      text-transform: uppercase;
-    }
-
-    .hero h1 {
-      font-family: "Avenir Next Condensed", "Avenir Next", "Segoe UI Variable", sans-serif;
-      font-size: 29px;
-      line-height: 0.95;
+    .brand-name {
+      font-size: 18px;
+      line-height: 1.05;
       font-weight: 700;
       letter-spacing: -0.03em;
-      color: #f9fbff;
+      color: #11161d;
     }
 
-    .hero p {
-      margin-top: 10px;
-      color: #9facc1;
-      font-size: 13px;
-      line-height: 1.45;
-    }
-
-    .status-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 0 2px;
+    .brand-subtitle {
+      margin-top: 4px;
+      color: #748094;
+      font-size: 11px;
+      line-height: 1.25;
+      font-weight: 600;
     }
 
     .status-pill {
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      padding: 8px 12px;
+      flex-shrink: 0;
+      min-height: 42px;
+      padding: 10px 16px;
       border-radius: 999px;
-      background: rgba(9, 20, 36, 0.78);
-      border: 1px solid rgba(143, 227, 255, 0.14);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
-      color: #dce9ff;
+      background: #0f141a;
+      color: #ffffff;
       font-size: 12px;
-      font-weight: 600;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
     }
 
     .status-dot {
@@ -195,28 +100,63 @@
       height: 8px;
       border-radius: 50%;
       flex-shrink: 0;
-      box-shadow: 0 0 10px currentColor;
     }
 
-    .status-dot.connected { background: #7dff6c; color: #7dff6c; }
-    .status-dot.disconnected { background: #ff698d; color: #ff698d; }
+    .status-dot.connected {
+      background: var(--success);
+      box-shadow: 0 0 12px rgba(175, 255, 82, 0.7);
+    }
+
+    .status-dot.disconnected {
+      background: #8b95a4;
+      box-shadow: 0 0 10px rgba(139, 149, 164, 0.35);
+    }
+
+    .hero-copy {
+      margin-top: 14px;
+      color: #637083;
+      font-size: 13px;
+      line-height: 1.45;
+      letter-spacing: -0.01em;
+    }
+
+    .hero-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid rgba(17, 22, 29, 0.08);
+    }
+
+    .hero-chip {
+      display: inline-flex;
+      align-items: center;
+      min-height: 36px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: #f5f7fa;
+      border: 1px solid var(--line-strong);
+      color: #161c24;
+      font-size: 12px;
+      font-weight: 700;
+    }
 
     .status-note {
-      color: #7f8ca1;
-      font-size: 11px;
-      font-weight: 500;
+      color: #6f7a8b;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
       text-align: right;
     }
 
     .panel {
       background: var(--panel);
-      border-radius: 22px;
-      border: 1px solid var(--panel-border);
+      border: 1px solid var(--line);
+      border-radius: 26px;
       padding: 14px;
-      box-shadow:
-        0 12px 24px rgba(0, 0, 0, 0.18),
-        inset 0 1px 0 rgba(255, 255, 255, 0.03);
-      backdrop-filter: blur(12px);
+      box-shadow: var(--shadow-soft);
     }
 
     .panel-header {
@@ -224,104 +164,157 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
     }
 
     .panel-kicker {
-      color: #7f90a8;
+      color: #7c8798;
       font-size: 11px;
-      font-weight: 700;
+      font-weight: 800;
       letter-spacing: 0.14em;
       text-transform: uppercase;
     }
 
-    .panel-count,
     .panel-meta {
-      color: #a9c3df;
+      color: #4d5766;
       font-size: 12px;
-      font-weight: 600;
+      font-weight: 700;
     }
 
     .accounts-list {
       display: grid;
-      gap: 10px;
+      gap: 8px;
+      max-height: 142px;
+      overflow: auto;
+      padding-right: 2px;
+    }
+
+    .accounts-list::-webkit-scrollbar {
+      width: 6px;
+    }
+
+    .accounts-list::-webkit-scrollbar-thumb {
+      border-radius: 999px;
+      background: #d6dde6;
     }
 
     .account-card {
       display: grid;
-      grid-template-columns: 36px minmax(0, 1fr);
-      gap: 10px;
+      grid-template-columns: 42px minmax(0, 1fr);
       align-items: center;
+      gap: 12px;
       padding: 11px 12px;
-      border-radius: 16px;
-      background: linear-gradient(180deg, rgba(14, 28, 48, 0.96), rgba(9, 17, 30, 0.92));
-      border: 1px solid rgba(140, 206, 255, 0.1);
+      border-radius: 20px;
+      border: 1px solid var(--line);
+      background: linear-gradient(180deg, #ffffff, #fbfcfd);
     }
 
     .account-badge {
-      width: 36px;
-      height: 36px;
+      width: 42px;
+      height: 42px;
       display: grid;
       place-items: center;
-      border-radius: 12px;
+      border-radius: 15px;
+      background: #222933;
+      color: #ffffff;
       font-size: 14px;
-      font-weight: 700;
-      color: #04101b;
-      background: linear-gradient(135deg, var(--accent-start), var(--accent-end));
-      box-shadow: 0 8px 18px rgba(0, 0, 0, 0.18);
+      font-weight: 800;
+      letter-spacing: -0.02em;
     }
 
     .account-name {
-      color: #f6f9ff;
-      font-size: 13px;
-      font-weight: 600;
+      color: #131820;
+      font-size: 14px;
+      font-weight: 700;
       line-height: 1.2;
-      margin-bottom: 2px;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .account-email {
-      color: #8ea4be;
+      margin-top: 2px;
+      color: var(--muted);
       font-size: 12px;
-      line-height: 1.35;
-      word-break: break-word;
+      line-height: 1.3;
+      letter-spacing: -0.01em;
+    }
+
+    .panel-divider {
+      height: 1px;
+      margin: 12px 2px;
+      background: rgba(17, 22, 29, 0.08);
     }
 
     .last-code {
-      font-family: "Avenir Next Condensed", "Avenir Next", "Segoe UI Variable", sans-serif;
-      font-size: 28px;
-      font-weight: 700;
-      letter-spacing: 0.03em;
-      color: #f7fbff;
-      margin-bottom: 6px;
+      color: #11161d;
+      font-size: 22px;
+      line-height: 1;
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      margin-bottom: 8px;
     }
 
     .last-source {
-      color: #a5b4c7;
-      font-size: 13px;
-      line-height: 1.45;
+      color: #556171;
+      font-size: 12px;
+      line-height: 1.4;
+      letter-spacing: -0.01em;
+      word-break: break-word;
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .stat-card {
+      padding: 10px 10px 11px;
+      border-radius: 18px;
+      border: 1px solid var(--line);
+      background: linear-gradient(180deg, #ffffff, #fbfcfd);
+      min-width: 0;
+    }
+
+    .stat-value {
+      color: #11161d;
+      font-size: 18px;
+      line-height: 1;
+      font-weight: 800;
+      letter-spacing: -0.04em;
+    }
+
+    .stat-label {
+      margin-top: 5px;
+      color: #6b7788;
+      font-size: 11px;
+      line-height: 1.2;
+      font-weight: 600;
+      letter-spacing: -0.01em;
     }
 
     .actions {
-      display: grid;
+      display: flex;
+      align-items: center;
       gap: 10px;
     }
 
     .btn {
-      display: block;
-      width: 100%;
       border: none;
-      border-radius: 18px;
-      padding: 14px 16px;
+      border-radius: 999px;
+      padding: 13px 16px;
       cursor: pointer;
       font-size: 14px;
       font-weight: 700;
-      letter-spacing: -0.01em;
+      letter-spacing: -0.02em;
       transition:
         transform 0.18s ease,
         box-shadow 0.18s ease,
-        opacity 0.18s ease,
         background 0.18s ease,
-        color 0.18s ease;
+        color 0.18s ease,
+        opacity 0.18s ease;
     }
 
     .btn:disabled {
@@ -331,81 +324,101 @@
     }
 
     .btn-primary {
-      color: #04111d;
-      background: linear-gradient(135deg, #38d6ff, #2f7cff 55%, #b9ff3b);
-      box-shadow:
-        0 18px 28px rgba(47, 124, 255, 0.22),
-        inset 0 1px 0 rgba(255, 255, 255, 0.38);
+      flex: 1 1 auto;
+      color: #ffffff;
+      background: #0f141a;
+      box-shadow: 0 14px 24px rgba(18, 24, 38, 0.12);
     }
 
     .btn-primary:hover:not(:disabled) {
       transform: translateY(-1px);
-      box-shadow:
-        0 22px 32px rgba(47, 124, 255, 0.28),
-        inset 0 1px 0 rgba(255, 255, 255, 0.42);
+      background: #151b22;
     }
 
     .btn-secondary {
-      color: #a2b1c2;
-      background: rgba(8, 18, 32, 0.72);
-      border: 1px solid rgba(143, 227, 255, 0.12);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+      flex: 0 0 auto;
+      color: #1a212a;
+      background: #ffffff;
+      border: 1px solid var(--line-strong);
     }
 
     .btn-secondary:hover:not(:disabled) {
       transform: translateY(-1px);
-      color: #dbeaff;
-      background: rgba(11, 24, 42, 0.86);
+      background: #fbfcfd;
     }
 
     .hidden { display: none; }
   </style>
 </head>
 <body>
-  <main class="shell">
-    <section class="hero">
-      <div class="hero-top">
-        <div class="brand-mark" aria-hidden="true">
-          <span class="brand-pill"></span>
-          <span class="brand-beam"></span>
-          <span class="brand-spark"></span>
+  <main class="popup">
+    <div class="shell">
+      <section class="hero">
+        <div class="hero-top">
+          <div class="brand">
+            <div class="brand-name">OTP Filler</div>
+            <div class="brand-subtitle">Verification codes, filled when needed.</div>
+          </div>
+          <div class="status-pill">
+            <span class="status-dot disconnected" id="statusDot"></span>
+            <span id="statusBadgeText">Offline</span>
+          </div>
         </div>
-        <div>
-          <div class="eyebrow">Verification Autopilot</div>
-          <h1>OTP Filler</h1>
+
+        <p class="hero-copy" id="statusText">Link Gmail and OTP Filler will only wake when a verification screen appears.</p>
+
+        <div class="hero-meta">
+          <div class="hero-chip" id="accountsCount">0 inboxes</div>
+          <div class="status-note" id="statusNote">Event-driven polling</div>
         </div>
-      </div>
-      <p id="statusText">Checking your connection and waiting for the next verification flow.</p>
-    </section>
+      </section>
 
-    <div class="status-row">
-      <div class="status-pill">
-        <span class="status-dot disconnected" id="statusDot"></span>
-        <span id="statusBadgeText">Offline</span>
-      </div>
-      <div class="status-note" id="statusNote">Event-driven polling</div>
-    </div>
+      <section class="panel hidden" id="detailsPanel">
+        <div id="accountsBox">
+          <div class="panel-header">
+            <span class="panel-kicker">Connected Inboxes</span>
+          </div>
+          <div class="accounts-list" id="accountsList"></div>
+        </div>
 
-    <section class="panel hidden" id="accountsBox">
-      <div class="panel-header">
-        <span class="panel-kicker">Connected Inboxes</span>
-        <span class="panel-count" id="accountsCount">0 live</span>
-      </div>
-      <div class="accounts-list" id="accountsList"></div>
-    </section>
+        <div class="panel-divider hidden" id="lastFillDivider"></div>
 
-    <section class="panel hidden" id="lastFillBox">
-      <div class="panel-header">
-        <span class="panel-kicker">Latest Fill</span>
-        <span class="panel-meta" id="lastFillTime">just now</span>
-      </div>
-      <div class="last-code" id="lastFillCode"></div>
-      <div class="last-source" id="lastFillSource"></div>
-    </section>
+        <div class="hidden" id="lastFillBox">
+          <div class="panel-header">
+            <span class="panel-kicker">Latest Fill</span>
+            <span class="panel-meta" id="lastFillTime"></span>
+          </div>
+          <div class="last-code" id="lastFillCode"></div>
+          <div class="last-source" id="lastFillSource"></div>
+        </div>
 
-    <div class="actions">
-      <button class="btn btn-primary" id="connectBtn">Connect Gmail</button>
-      <button class="btn btn-secondary hidden" id="disconnectBtn">Disconnect All Gmail</button>
+        <div class="panel-divider hidden" id="statsDivider"></div>
+
+        <div class="hidden" id="statsBox">
+          <div class="panel-header">
+            <span class="panel-kicker">Impact</span>
+          </div>
+          <div class="stats-grid">
+            <div class="stat-card">
+              <div class="stat-value" id="statsFills">0</div>
+              <div class="stat-label">Codes autofilled</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-value" id="statsTabSwitches">0</div>
+              <div class="stat-label">Tab hops avoided</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-value" id="statsTimeSaved">0m</div>
+              <div class="stat-label">Time saved</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="actions">
+        <button class="btn btn-primary" id="connectBtn">Connect Gmail</button>
+        <button class="btn btn-secondary hidden" id="disconnectBtn">Disconnect</button>
+      </div>
     </div>
   </main>
 

@@ -39,6 +39,11 @@ const POLL_INTERVALS_MS = [
 const POLL_TIMEOUT = 8 * 60 * 1000; // 8 minutes total
 const MAX_RETRY = 3;
 const SEEN_MESSAGE_CACHE_LIMIT = 250;
+const STATS_STORAGE_KEY = 'lifetime_stats';
+const ESTIMATED_SECONDS_SAVED_PER_FILL = 22;
+const ESTIMATED_TAB_SWITCHES_PER_FILL = 2;
+const ESTIMATED_INBOX_OPENS_PER_FILL = 1;
+const AUTH_CANCEL_SUPPRESSION_MS = 10 * 60 * 1000;
 
 // ============================================================
 // STATE
@@ -46,6 +51,19 @@ const SEEN_MESSAGE_CACHE_LIMIT = 250;
 const activePorts = new Map(); // tabId -> port
 const pollTimers = new Map();  // tabId -> timeoutId
 const pollStates = new Map();  // tabId -> poll session data
+let authFlowPromise = null;
+let authSuppressedUntil = 0;
+
+function isAuthCancellationError(error) {
+  const message = error?.message || '';
+  return message.includes('User interaction required')
+    || message.includes('The user did not approve')
+    || message.includes('The user closed the window')
+    || message.includes('Authorization page could not be loaded')
+    || message.includes('User cancelled')
+    || message.includes('canceled')
+    || message.includes('cancelled');
+}
 
 // ============================================================
 // OAUTH
@@ -102,7 +120,18 @@ async function fetchAccountProfile(accessToken) {
   };
 }
 
-async function launchOAuthFlow(loginHint = '') {
+async function launchOAuthFlow(loginHint = '', options = {}) {
+  const { force = false } = options;
+
+  if (authFlowPromise) {
+    return authFlowPromise;
+  }
+
+  if (!force && Date.now() < authSuppressedUntil) {
+    console.warn('OAuth suppressed after recent cancellation.');
+    return null;
+  }
+
   const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   authUrl.searchParams.set('client_id', CLIENT_ID);
   authUrl.searchParams.set('response_type', 'token');
@@ -113,51 +142,63 @@ async function launchOAuthFlow(loginHint = '') {
     authUrl.searchParams.set('login_hint', loginHint);
   }
 
-  try {
-    const redirectResult = await chrome.identity.launchWebAuthFlow({
-      url: authUrl.toString(),
-      interactive: true
-    });
+  authFlowPromise = (async () => {
+    try {
+      const redirectResult = await chrome.identity.launchWebAuthFlow({
+        url: authUrl.toString(),
+        interactive: true
+      });
 
-    const url = new URL(redirectResult);
-    const params = new URLSearchParams(url.hash.substring(1));
-    const accessToken = params.get('access_token');
+      const url = new URL(redirectResult);
+      const params = new URLSearchParams(url.hash.substring(1));
+      const accessToken = params.get('access_token');
 
-    if (!accessToken) {
-      throw new Error('No access token in redirect');
-    }
+      if (!accessToken) {
+        throw new Error('No access token in redirect');
+      }
 
-    const profile = await fetchAccountProfile(accessToken);
-    const accounts = await upsertConnectedAccount({
-      email: profile.email,
-      displayName: profile.displayName,
-      token: accessToken,
-      connectedAt: Date.now()
-    });
+      authSuppressedUntil = 0;
 
-    updatePopupBadge('');
-    return {
-      account: {
+      const profile = await fetchAccountProfile(accessToken);
+      const accounts = await upsertConnectedAccount({
         email: profile.email,
-        displayName: profile.displayName
-      },
-      accounts
-    };
-  } catch (err) {
-    console.error('OAuth failed:', err.message);
-    updatePopupBadge('!');
-    return null;
-  }
+        displayName: profile.displayName,
+        token: accessToken,
+        connectedAt: Date.now()
+      });
+
+      updatePopupBadge('');
+      return {
+        account: {
+          email: profile.email,
+          displayName: profile.displayName
+        },
+        accounts
+      };
+    } catch (err) {
+      if (isAuthCancellationError(err)) {
+        authSuppressedUntil = Date.now() + AUTH_CANCEL_SUPPRESSION_MS;
+        for (const tabId of [...pollTimers.keys()]) {
+          stopPolling(tabId);
+        }
+      }
+
+      console.error('OAuth failed:', err.message);
+      updatePopupBadge('!');
+      return null;
+    } finally {
+      authFlowPromise = null;
+    }
+  })();
+
+  return authFlowPromise;
 }
 
 async function ensureConnectedAccounts() {
-  const accounts = await getConnectedAccounts();
-  if (accounts.length > 0) {
-    return accounts;
-  }
-
-  const connectResult = await launchOAuthFlow();
-  return connectResult?.accounts || [];
+  // OAuth must be user-initiated from the popup. Do not launch interactive
+  // auth from background polling, or verification pages will keep reopening
+  // the Google account chooser whenever no account is connected.
+  return getConnectedAccounts();
 }
 
 // ============================================================
@@ -589,6 +630,58 @@ function getPublicAccounts(accounts) {
   }));
 }
 
+function createEmptyStats() {
+  return {
+    fills: 0,
+    tabSwitchesAvoided: 0,
+    inboxOpensAvoided: 0,
+    estimatedSecondsSaved: 0,
+    lastFilledAt: 0
+  };
+}
+
+function sanitizeStats(rawStats) {
+  const base = createEmptyStats();
+  if (!rawStats || typeof rawStats !== 'object') {
+    return base;
+  }
+
+  return {
+    fills: Number.isFinite(rawStats.fills) ? Math.max(0, rawStats.fills) : base.fills,
+    tabSwitchesAvoided: Number.isFinite(rawStats.tabSwitchesAvoided)
+      ? Math.max(0, rawStats.tabSwitchesAvoided)
+      : base.tabSwitchesAvoided,
+    inboxOpensAvoided: Number.isFinite(rawStats.inboxOpensAvoided)
+      ? Math.max(0, rawStats.inboxOpensAvoided)
+      : base.inboxOpensAvoided,
+    estimatedSecondsSaved: Number.isFinite(rawStats.estimatedSecondsSaved)
+      ? Math.max(0, rawStats.estimatedSecondsSaved)
+      : base.estimatedSecondsSaved,
+    lastFilledAt: Number.isFinite(rawStats.lastFilledAt)
+      ? Math.max(0, rawStats.lastFilledAt)
+      : base.lastFilledAt
+  };
+}
+
+async function getLifetimeStats() {
+  const data = await chrome.storage.local.get(STATS_STORAGE_KEY);
+  return sanitizeStats(data[STATS_STORAGE_KEY]);
+}
+
+async function recordSuccessfulFill() {
+  const stats = await getLifetimeStats();
+  const nextStats = {
+    fills: stats.fills + 1,
+    tabSwitchesAvoided: stats.tabSwitchesAvoided + ESTIMATED_TAB_SWITCHES_PER_FILL,
+    inboxOpensAvoided: stats.inboxOpensAvoided + ESTIMATED_INBOX_OPENS_PER_FILL,
+    estimatedSecondsSaved: stats.estimatedSecondsSaved + ESTIMATED_SECONDS_SAVED_PER_FILL,
+    lastFilledAt: Date.now()
+  };
+
+  await chrome.storage.local.set({ [STATS_STORAGE_KEY]: nextStats });
+  return nextStats;
+}
+
 function createPollState(tabId, fieldTimestamp, pageContext = {}, startTime = Date.now(), attempt = 0) {
   const state = {
     tabId,
@@ -648,7 +741,7 @@ async function disconnectGmail() {
 async function startPolling(tabId, fieldTimestamp, pageContext = {}) {
   const accounts = await ensureConnectedAccounts();
   if (!accounts.length) {
-    chrome.tabs.sendMessage(tabId, { type: 'otp-error', error: 'auth_failed' }).catch(() => {});
+    chrome.tabs.sendMessage(tabId, { type: 'otp-error', error: 'auth_required' }).catch(() => {});
     return;
   }
 
@@ -764,12 +857,14 @@ async function pollLoop(tabId, retryCount) {
         sender: bestCandidate.sender
       }).catch(() => {});
 
+      const stats = await recordSuccessfulFill();
       await chrome.storage.session.set({
         lastFill: {
           code: bestCandidate.code.substring(0, 2) + '****',
           sender: bestCandidate.sender,
           accountEmail: bestCandidate.accountEmail,
-          time: Date.now()
+          time: Date.now(),
+          statsSnapshot: stats
         }
       });
 
@@ -879,17 +974,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'get-status') {
     chrome.storage.session.get(['lastFill']).then(async data => {
       const accounts = await getConnectedAccounts();
+      const stats = await getLifetimeStats();
       sendResponse({
         connected: accounts.length > 0,
         accounts: getPublicAccounts(accounts),
-        lastFill: data.lastFill || null
+        lastFill: data.lastFill || null,
+        stats
       });
     });
     return true; // async sendResponse
   }
 
   if (message.type === 'connect-gmail') {
-    launchOAuthFlow().then(async result => {
+    launchOAuthFlow('', { force: true }).then(async result => {
       const accounts = await getConnectedAccounts();
       sendResponse({
         success: !!result,
