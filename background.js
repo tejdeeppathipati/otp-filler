@@ -1,18 +1,28 @@
 // OTP Filler — Background Service Worker
-// Gmail OAuth + API polling + email parsing + message routing
+// Inbox OAuth + API polling + email parsing + message routing
 
 // ============================================================
 // CONFIG
 // ============================================================
-const CLIENT_ID = '52425761794-hscs6mnmcl10lt132qr62520ob07sc6c.apps.googleusercontent.com';
-const SCOPES = [
+const GOOGLE_CLIENT_ID = '52425761794-hscs6mnmcl10lt132qr62520ob07sc6c.apps.googleusercontent.com';
+const GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
   'https://www.googleapis.com/auth/userinfo.email'
+].join(' ');
+// Set this to your Microsoft Entra app client ID to enable Outlook/Microsoft 365 inboxes.
+const MICROSOFT_CLIENT_ID = 'a2a86eb1-9cfd-4436-bafe-6a16ef72af76';
+const MICROSOFT_SCOPES = [
+  'Mail.Read',
+  'User.Read'
 ].join(' ');
 const REDIRECT_URL = chrome.identity.getRedirectURL();
 console.log('OTP Filler redirect URL:', REDIRECT_URL); // Debug: verify this matches GCP
 const GMAIL_API = 'https://www.googleapis.com/gmail/v1/users/me';
 const USERINFO_API = 'https://www.googleapis.com/oauth2/v3/userinfo';
+const MICROSOFT_AUTHORIZE_URL = 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize';
+const MICROSOFT_GRAPH_API = 'https://graph.microsoft.com/v1.0';
+const CONNECTED_ACCOUNTS_STORAGE_KEY = 'connected_accounts';
+const LEGACY_GMAIL_STORAGE_KEY = 'gmail_accounts';
 const OTP_KEYWORDS = [
   'verification code', 'login code', 'security code', 'temporary code',
   'one-time code', 'passcode', 'confirmation code', 'verification',
@@ -44,6 +54,9 @@ const ESTIMATED_SECONDS_SAVED_PER_FILL = 22;
 const ESTIMATED_TAB_SWITCHES_PER_FILL = 2;
 const ESTIMATED_INBOX_OPENS_PER_FILL = 1;
 const AUTH_CANCEL_SUPPRESSION_MS = 10 * 60 * 1000;
+const MAX_CONNECTED_ACCOUNTS = 5;
+const PROVIDER_GOOGLE = 'google';
+const PROVIDER_MICROSOFT = 'microsoft';
 
 // ============================================================
 // STATE
@@ -69,30 +82,75 @@ function isAuthCancellationError(error) {
 // OAUTH
 // ============================================================
 async function getConnectedAccounts() {
-  const { gmail_accounts = [] } = await chrome.storage.session.get('gmail_accounts');
-  return Array.isArray(gmail_accounts)
-    ? gmail_accounts.filter(account => account?.email && account?.token)
-    : [];
+  const data = await chrome.storage.session.get([CONNECTED_ACCOUNTS_STORAGE_KEY, LEGACY_GMAIL_STORAGE_KEY]);
+  const storedAccounts = Array.isArray(data[CONNECTED_ACCOUNTS_STORAGE_KEY])
+    ? data[CONNECTED_ACCOUNTS_STORAGE_KEY]
+    : Array.isArray(data[LEGACY_GMAIL_STORAGE_KEY])
+      ? data[LEGACY_GMAIL_STORAGE_KEY]
+      : [];
+
+  const normalizedAccounts = storedAccounts
+    .map(normalizeStoredAccount)
+    .filter(Boolean);
+
+  if (!data[CONNECTED_ACCOUNTS_STORAGE_KEY] && normalizedAccounts.length) {
+    await saveConnectedAccounts(normalizedAccounts);
+    await chrome.storage.session.remove(LEGACY_GMAIL_STORAGE_KEY);
+  }
+
+  return normalizedAccounts;
 }
 
 async function saveConnectedAccounts(accounts) {
-  await chrome.storage.session.set({ gmail_accounts: accounts });
+  await chrome.storage.session.set({ [CONNECTED_ACCOUNTS_STORAGE_KEY]: accounts });
+  await chrome.storage.session.remove(LEGACY_GMAIL_STORAGE_KEY);
+}
+
+function trimAccountsToLimit(accounts) {
+  return accounts.slice(0, MAX_CONNECTED_ACCOUNTS);
+}
+
+function isMicrosoftConfigured() {
+  return Boolean(MICROSOFT_CLIENT_ID && !MICROSOFT_CLIENT_ID.includes('PASTE_MICROSOFT_CLIENT_ID_HERE'));
+}
+
+function getAccountKey(account) {
+  return `${account.provider || PROVIDER_GOOGLE}:${account.email}`;
+}
+
+function normalizeStoredAccount(account) {
+  if (!account?.email || !account?.token) return null;
+
+  return {
+    provider: account.provider === PROVIDER_MICROSOFT ? PROVIDER_MICROSOFT : PROVIDER_GOOGLE,
+    email: String(account.email).toLowerCase(),
+    displayName: account.displayName || account.email,
+    token: account.token,
+    connectedAt: Number.isFinite(account.connectedAt) ? account.connectedAt : Date.now()
+  };
 }
 
 async function upsertConnectedAccount(account) {
   const accounts = await getConnectedAccounts();
-  const nextAccounts = [
-    account,
-    ...accounts.filter(existing => existing.email !== account.email)
-  ];
+  const normalizedAccount = normalizeStoredAccount(account);
+  if (!normalizedAccount) {
+    return accounts;
+  }
+
+  const nextAccounts = trimAccountsToLimit([
+    normalizedAccount,
+    ...accounts.filter(existing => getAccountKey(existing) !== getAccountKey(normalizedAccount))
+  ]);
   await saveConnectedAccounts(nextAccounts);
   updatePopupBadge('');
   return nextAccounts;
 }
 
-async function removeConnectedAccount(email) {
+async function removeConnectedAccount(email, provider = PROVIDER_GOOGLE) {
   const accounts = await getConnectedAccounts();
-  const nextAccounts = accounts.filter(account => account.email !== email);
+  const nextAccounts = accounts.filter(account =>
+    !(account.email === email && (account.provider || PROVIDER_GOOGLE) === provider)
+  );
   await saveConnectedAccounts(nextAccounts);
   if (!nextAccounts.length) {
     updatePopupBadge('!');
@@ -100,7 +158,7 @@ async function removeConnectedAccount(email) {
   return nextAccounts;
 }
 
-async function fetchAccountProfile(accessToken) {
+async function fetchGoogleAccountProfile(accessToken) {
   const res = await fetch(USERINFO_API, {
     headers: { Authorization: `Bearer ${accessToken}` }
   });
@@ -115,13 +173,84 @@ async function fetchAccountProfile(accessToken) {
   }
 
   return {
+    provider: PROVIDER_GOOGLE,
     email: profile.email.toLowerCase(),
     displayName: profile.name || profile.email
   };
 }
 
-async function launchOAuthFlow(loginHint = '', options = {}) {
+async function fetchMicrosoftAccountProfile(accessToken) {
+  const res = await fetch(`${MICROSOFT_GRAPH_API}/me?$select=displayName,mail,userPrincipalName`, {
+    headers: { Authorization: `Bearer ${accessToken}` }
+  });
+
+  if (!res.ok) {
+    throw new Error(`Failed to fetch Microsoft user profile (${res.status})`);
+  }
+
+  const profile = await res.json();
+  const email = (profile.mail || profile.userPrincipalName || '').toLowerCase();
+  if (!email) {
+    throw new Error('Microsoft account email missing from profile response');
+  }
+
+  return {
+    provider: PROVIDER_MICROSOFT,
+    email,
+    displayName: profile.displayName || email
+  };
+}
+
+function buildGoogleAuthUrl(loginHint = '') {
+  const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  authUrl.searchParams.set('client_id', GOOGLE_CLIENT_ID);
+  authUrl.searchParams.set('response_type', 'token');
+  authUrl.searchParams.set('redirect_uri', REDIRECT_URL);
+  authUrl.searchParams.set('scope', GOOGLE_SCOPES);
+  authUrl.searchParams.set('prompt', 'select_account consent');
+  if (loginHint) {
+    authUrl.searchParams.set('login_hint', loginHint);
+  }
+  return authUrl;
+}
+
+function buildMicrosoftAuthUrl(loginHint = '') {
+  const authUrl = new URL(MICROSOFT_AUTHORIZE_URL);
+  authUrl.searchParams.set('client_id', MICROSOFT_CLIENT_ID);
+  authUrl.searchParams.set('response_type', 'token');
+  authUrl.searchParams.set('redirect_uri', REDIRECT_URL);
+  authUrl.searchParams.set('scope', MICROSOFT_SCOPES);
+  authUrl.searchParams.set('prompt', 'select_account');
+  authUrl.searchParams.set('response_mode', 'fragment');
+  if (loginHint) {
+    authUrl.searchParams.set('login_hint', loginHint);
+  }
+  return authUrl;
+}
+
+function getProviderLabel(provider) {
+  return provider === PROVIDER_MICROSOFT ? 'Microsoft' : 'Google';
+}
+
+async function launchOAuthFlow(provider, loginHint = '', options = {}) {
   const { force = false } = options;
+  const existingAccounts = await getConnectedAccounts();
+
+  if (existingAccounts.length >= MAX_CONNECTED_ACCOUNTS) {
+    console.warn('Maximum connected accounts reached.');
+    return {
+      error: 'max_accounts',
+      accounts: getPublicAccounts(existingAccounts)
+    };
+  }
+
+  if (provider === PROVIDER_MICROSOFT && !isMicrosoftConfigured()) {
+    console.warn('Microsoft inbox support is not configured.');
+    return {
+      error: 'microsoft_not_configured',
+      accounts: getPublicAccounts(existingAccounts)
+    };
+  }
 
   if (authFlowPromise) {
     return authFlowPromise;
@@ -132,15 +261,9 @@ async function launchOAuthFlow(loginHint = '', options = {}) {
     return null;
   }
 
-  const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-  authUrl.searchParams.set('client_id', CLIENT_ID);
-  authUrl.searchParams.set('response_type', 'token');
-  authUrl.searchParams.set('redirect_uri', REDIRECT_URL);
-  authUrl.searchParams.set('scope', SCOPES);
-  authUrl.searchParams.set('prompt', 'select_account consent');
-  if (loginHint) {
-    authUrl.searchParams.set('login_hint', loginHint);
-  }
+  const authUrl = provider === PROVIDER_MICROSOFT
+    ? buildMicrosoftAuthUrl(loginHint)
+    : buildGoogleAuthUrl(loginHint);
 
   authFlowPromise = (async () => {
     try {
@@ -159,8 +282,11 @@ async function launchOAuthFlow(loginHint = '', options = {}) {
 
       authSuppressedUntil = 0;
 
-      const profile = await fetchAccountProfile(accessToken);
+      const profile = provider === PROVIDER_MICROSOFT
+        ? await fetchMicrosoftAccountProfile(accessToken)
+        : await fetchGoogleAccountProfile(accessToken);
       const accounts = await upsertConnectedAccount({
+        provider,
         email: profile.email,
         displayName: profile.displayName,
         token: accessToken,
@@ -170,10 +296,12 @@ async function launchOAuthFlow(loginHint = '', options = {}) {
       updatePopupBadge('');
       return {
         account: {
+          provider,
           email: profile.email,
           displayName: profile.displayName
         },
-        accounts
+        accounts,
+        maxAccounts: MAX_CONNECTED_ACCOUNTS
       };
     } catch (err) {
       if (isAuthCancellationError(err)) {
@@ -183,7 +311,7 @@ async function launchOAuthFlow(loginHint = '', options = {}) {
         }
       }
 
-      console.error('OAuth failed:', err.message);
+      console.error(`${getProviderLabel(provider)} OAuth failed:`, err.message);
       updatePopupBadge('!');
       return null;
     } finally {
@@ -197,14 +325,14 @@ async function launchOAuthFlow(loginHint = '', options = {}) {
 async function ensureConnectedAccounts() {
   // OAuth must be user-initiated from the popup. Do not launch interactive
   // auth from background polling, or verification pages will keep reopening
-  // the Google account chooser whenever no account is connected.
+  // provider account choosers whenever no inbox is connected.
   return getConnectedAccounts();
 }
 
 // ============================================================
-// GMAIL API
+// INBOX APIs
 // ============================================================
-async function fetchRecentMessages(account) {
+async function fetchGoogleRecentMessages(account) {
   // NOTE: Gmail search uses h=hours, d=days, m=MONTHS (no minutes option)
   const url = `${GMAIL_API}/messages?q=newer_than:1h&maxResults=15`;
   const res = await fetch(url, {
@@ -213,7 +341,7 @@ async function fetchRecentMessages(account) {
 
   if (res.status === 401) {
     console.warn('Gmail token expired for account:', account.email);
-    await removeConnectedAccount(account.email);
+    await removeConnectedAccount(account.email, PROVIDER_GOOGLE);
     return null;
   }
 
@@ -227,10 +355,13 @@ async function fetchRecentMessages(account) {
     return null;
   }
 
-  return res.json();
+  const payload = await res.json();
+  return {
+    messages: (payload.messages || []).map(message => ({ ...message, provider: PROVIDER_GOOGLE }))
+  };
 }
 
-async function fetchMessageDetail(account, messageId) {
+async function fetchGoogleMessageDetail(account, messageId) {
   const url = `${GMAIL_API}/messages/${messageId}?format=full`;
   try {
     const res = await fetch(url, {
@@ -238,14 +369,78 @@ async function fetchMessageDetail(account, messageId) {
     });
     if (res.status === 401) {
       console.warn('Gmail token expired while fetching detail for account:', account.email);
-      await removeConnectedAccount(account.email);
+      await removeConnectedAccount(account.email, PROVIDER_GOOGLE);
       return null;
     }
     if (!res.ok) return null;
-    return res.json();
+    return {
+      ...(await res.json()),
+      provider: PROVIDER_GOOGLE
+    };
   } catch {
     return null;
   }
+}
+
+async function fetchMicrosoftRecentMessages(account) {
+  const url = `${MICROSOFT_GRAPH_API}/me/messages?$top=15&$orderby=receivedDateTime%20desc&$select=id,subject,bodyPreview,receivedDateTime,from`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${account.token}` }
+  });
+
+  if (res.status === 401) {
+    console.warn('Microsoft token expired for account:', account.email);
+    await removeConnectedAccount(account.email, PROVIDER_MICROSOFT);
+    return null;
+  }
+
+  if (res.status === 403) {
+    console.warn('Microsoft Graph forbidden for account:', account.email);
+    return null;
+  }
+
+  if (!res.ok) {
+    console.error('Microsoft Graph error:', res.status, 'account:', account.email);
+    return null;
+  }
+
+  const payload = await res.json();
+  return {
+    messages: (payload.value || []).map(message => ({ ...message, provider: PROVIDER_MICROSOFT }))
+  };
+}
+
+async function fetchMicrosoftMessageDetail(account, messageId) {
+  const url = `${MICROSOFT_GRAPH_API}/me/messages/${messageId}?$select=id,subject,bodyPreview,receivedDateTime,from,body`;
+  try {
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${account.token}` }
+    });
+    if (res.status === 401) {
+      console.warn('Microsoft token expired while fetching detail for account:', account.email);
+      await removeConnectedAccount(account.email, PROVIDER_MICROSOFT);
+      return null;
+    }
+    if (!res.ok) return null;
+    return {
+      ...(await res.json()),
+      provider: PROVIDER_MICROSOFT
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchRecentMessages(account) {
+  return account.provider === PROVIDER_MICROSOFT
+    ? fetchMicrosoftRecentMessages(account)
+    : fetchGoogleRecentMessages(account);
+}
+
+async function fetchMessageDetail(account, messageId) {
+  return account.provider === PROVIDER_MICROSOFT
+    ? fetchMicrosoftMessageDetail(account, messageId)
+    : fetchGoogleMessageDetail(account, messageId);
 }
 
 // ============================================================
@@ -290,6 +485,10 @@ function decodeBase64Url(data) {
 }
 
 function getMessageBody(message) {
+  if (message?.provider === PROVIDER_MICROSOFT) {
+    return message.body?.content || message.bodyPreview || '';
+  }
+
   if (!message?.payload) return '';
 
   // Single-part message
@@ -302,6 +501,10 @@ function getMessageBody(message) {
 }
 
 function getSenderName(message) {
+  if (message?.provider === PROVIDER_MICROSOFT) {
+    return message.from?.emailAddress?.name || message.from?.emailAddress?.address || 'Unknown';
+  }
+
   const fromHeader = message?.payload?.headers?.find(
     h => h.name.toLowerCase() === 'from'
   );
@@ -312,6 +515,10 @@ function getSenderName(message) {
 }
 
 function getSubject(message) {
+  if (message?.provider === PROVIDER_MICROSOFT) {
+    return message.subject || '';
+  }
+
   const subjectHeader = message?.payload?.headers?.find(
     h => h.name.toLowerCase() === 'subject'
   );
@@ -319,6 +526,10 @@ function getSubject(message) {
 }
 
 function getSenderEmail(message) {
+  if (message?.provider === PROVIDER_MICROSOFT) {
+    return (message.from?.emailAddress?.address || '').trim().toLowerCase();
+  }
+
   const fromHeader = message?.payload?.headers?.find(
     h => h.name.toLowerCase() === 'from'
   );
@@ -359,9 +570,18 @@ function getMessageText(message) {
   // the best token only appears in one representation of the email.
   return normalizeText([
     getSubject(message),
-    message?.snippet || '',
+    message?.snippet || message?.bodyPreview || '',
     getMessageBody(message)
   ].filter(Boolean).join('\n'));
+}
+
+function getMessageTimestamp(message) {
+  if (message?.provider === PROVIDER_MICROSOFT) {
+    const value = Date.parse(message.receivedDateTime || '');
+    return Number.isFinite(value) ? value : 0;
+  }
+
+  return Number.parseInt(message?.internalDate || '0', 10);
 }
 
 function escapeRegExp(value) {
@@ -600,7 +820,7 @@ function buildMessageCandidate(message, pageContext, account) {
     return null;
   }
 
-  const emailTimestamp = Number.parseInt(message.internalDate || '0', 10);
+  const emailTimestamp = getMessageTimestamp(message);
   const ageMs = emailTimestamp ? Date.now() - emailTimestamp : Number.POSITIVE_INFINITY;
   const siteScore = scoreSiteMatch(message, messageText, pageContext);
   const promising = isPromisingMessage(message, messageText);
@@ -613,8 +833,9 @@ function buildMessageCandidate(message, pageContext, account) {
     code: codeMatch.code,
     codeScore: codeMatch.score,
     sender: getSenderName(message),
+    provider: account.provider || PROVIDER_GOOGLE,
     accountEmail: account.email,
-    accountLabel: account.displayName || account.email,
+    accountLabel: `${getProviderLabel(account.provider)} · ${account.displayName || account.email}`,
     siteScore,
     totalScore,
     promising,
@@ -624,6 +845,7 @@ function buildMessageCandidate(message, pageContext, account) {
 
 function getPublicAccounts(accounts) {
   return accounts.map(account => ({
+    provider: account.provider || PROVIDER_GOOGLE,
     email: account.email,
     displayName: account.displayName || account.email,
     connectedAt: account.connectedAt || 0
@@ -731,7 +953,7 @@ async function disconnectGmail() {
   pollStates.clear();
   const allStorage = await chrome.storage.session.get(null);
   const pollKeys = Object.keys(allStorage).filter(key => key.startsWith('poll_'));
-  await chrome.storage.session.remove(['gmail_accounts', 'lastFill', ...pollKeys]);
+  await chrome.storage.session.remove([CONNECTED_ACCOUNTS_STORAGE_KEY, LEGACY_GMAIL_STORAGE_KEY, 'lastFill', ...pollKeys]);
   updatePopupBadge('');
 }
 
@@ -782,7 +1004,8 @@ async function pollLoop(tabId, retryCount) {
     for (const account of accounts) {
       const listResult = await fetchRecentMessages(account);
       console.log(
-        '[OTP Filler BG] Gmail messages.list result:',
+        '[OTP Filler BG] Inbox messages.list result:',
+        account.provider || PROVIDER_GOOGLE,
         account.email,
         listResult?.messages?.length || 0,
         'messages'
@@ -795,7 +1018,7 @@ async function pollLoop(tabId, retryCount) {
       sawMessages = true;
 
       for (const msg of listResult.messages) {
-        const cacheKey = `${account.email}:${msg.id}`;
+        const cacheKey = `${account.provider || PROVIDER_GOOGLE}:${account.email}:${msg.id}`;
         const cached = state.seenMessages.get(cacheKey);
 
         if (cached) {
@@ -809,11 +1032,13 @@ async function pollLoop(tabId, retryCount) {
         if (!metadata) continue;
 
         const subject = getSubject(metadata);
-        const emailTimestamp = Number.parseInt(metadata.internalDate || '0', 10);
+        const emailTimestamp = getMessageTimestamp(metadata);
         const tooOld = emailTimestamp < (fieldTimestamp - 30000); // 30s grace period
         console.log(
           '[OTP Filler BG] Message:',
           subject,
+          '| provider:',
+          account.provider || PROVIDER_GOOGLE,
           '| account:',
           account.email,
           '| age:',
@@ -862,6 +1087,7 @@ async function pollLoop(tabId, retryCount) {
         lastFill: {
           code: bestCandidate.code.substring(0, 2) + '****',
           sender: bestCandidate.sender,
+          provider: bestCandidate.provider,
           accountEmail: bestCandidate.accountEmail,
           time: Date.now(),
           statsSnapshot: stats
@@ -878,7 +1104,7 @@ async function pollLoop(tabId, retryCount) {
     if (retryCount < MAX_RETRY) {
       scheduleNext(tabId, retryCount + 1);
     } else {
-      chrome.tabs.sendMessage(tabId, { type: 'otp-error', error: 'gmail_unavailable' }).catch(() => {});
+      chrome.tabs.sendMessage(tabId, { type: 'otp-error', error: 'inbox_unavailable' }).catch(() => {});
       stopPolling(tabId);
     }
   }
@@ -979,24 +1205,40 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         connected: accounts.length > 0,
         accounts: getPublicAccounts(accounts),
         lastFill: data.lastFill || null,
-        stats
+        stats,
+        maxAccounts: MAX_CONNECTED_ACCOUNTS
       });
     });
     return true; // async sendResponse
   }
 
-  if (message.type === 'connect-gmail') {
-    launchOAuthFlow('', { force: true }).then(async result => {
+  if (message.type === 'connect-gmail' || message.type === 'connect-google') {
+    launchOAuthFlow(PROVIDER_GOOGLE, '', { force: true }).then(async result => {
       const accounts = await getConnectedAccounts();
       sendResponse({
-        success: !!result,
-        accounts: getPublicAccounts(accounts)
+        success: Boolean(result && !result.error),
+        error: result?.error || null,
+        accounts: getPublicAccounts(accounts),
+        maxAccounts: MAX_CONNECTED_ACCOUNTS
       });
     });
     return true;
   }
 
-  if (message.type === 'disconnect-gmail') {
+  if (message.type === 'connect-microsoft') {
+    launchOAuthFlow(PROVIDER_MICROSOFT, '', { force: true }).then(async result => {
+      const accounts = await getConnectedAccounts();
+      sendResponse({
+        success: Boolean(result && !result.error),
+        error: result?.error || null,
+        accounts: getPublicAccounts(accounts),
+        maxAccounts: MAX_CONNECTED_ACCOUNTS
+      });
+    });
+    return true;
+  }
+
+  if (message.type === 'disconnect-gmail' || message.type === 'disconnect-inboxes') {
     disconnectGmail().then(() => {
       sendResponse({ success: true });
     }).catch(() => {

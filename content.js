@@ -35,7 +35,9 @@
     /paste (?:the |your )?code/i,
     /code we sent/i,
     /use the code/i,
-    /magic link/i
+    /magic link/i,
+    /confirm your identity/i,
+    /pin code/i
   ];
   const PAGE_TOKEN_STOPWORDS = new Set([
     'www', 'app', 'apps', 'auth', 'login', 'signin', 'sign', 'account',
@@ -51,7 +53,7 @@
   let port = null;
   let observer = null;
   let observerTimer = null;
-  let fieldScore = 0; // Track the score of the current best field
+  let fieldScore = 0;
   let runtimeInvalidated = false;
 
   function isRecoverableRuntimeError(error) {
@@ -93,8 +95,6 @@
   // ============================================================
   // OTP FIELD DETECTION
   // ============================================================
-  // The page context is sent to the background worker so Gmail results can be
-  // ranked against the current site when multiple verification emails arrive.
   function getPageContext() {
     const hostname = window.location.hostname.toLowerCase();
     const siteTokens = hostname.split('.')
@@ -110,11 +110,8 @@
   }
 
   function scoreInput(input) {
-    // Skip hidden, disabled inputs
     if (input.type === 'hidden' || input.disabled || input.readOnly) return 0;
 
-    // For single-char inputs (segmented OTP boxes), don't skip if partially filled.
-    // The user may have typed one digit manually — we still want to detect the group.
     const isSingleChar = isSingleCharacterInput(input);
     if (!isSingleChar && input.value && input.value.length > 0) return 0;
 
@@ -126,14 +123,13 @@
     // Tier 2: name/id patterns
     const nameId = ((input.name || '') + ' ' + (input.id || '')).toLowerCase();
 
-    // High confidence OTP patterns
     if (/\b(otp|mfa|2fa|two.?factor)\b/.test(nameId)) score += 60;
-    // Medium confidence
-    else if (/\b(verification.?code|verify.?code|auth.?code)\b/.test(nameId)) score += 50;
-    // Lower confidence "code" — needs context
+    else if (/\b(verification.?code|verify.?code|auth.?code|pin.?code)\b/.test(nameId)) score += 50;
     else if (/\bcode\b/.test(nameId) && !/\b(promo|discount|coupon|zip|postal|area|country|currency)\b/.test(nameId)) {
-      score += 20; // needs nearby text boost
+      score += 20;
     }
+    // Detect sequential pin-code-N naming pattern
+    else if (/\bpin.?code.?\d/.test(nameId)) score += 50;
 
     // Tier 3: maxlength heuristic
     const maxLen = Number.parseInt(input.maxLength, 10);
@@ -141,9 +137,9 @@
       score += 15;
     }
 
-    // Tier 3b: Single-char input (segmented OTP box) — check if it's part of a group
+    // Tier 3b: Single-char input (segmented OTP box)
     if (isSingleChar && (input.type === 'text' || input.type === 'number' || input.type === 'tel')) {
-      score += 10; // Modest boost, nearby text will push it over threshold
+      score += 10;
     }
 
     // Tier 4: nearby text boost
@@ -164,23 +160,19 @@
   function getNearbyText(input) {
     const texts = [];
 
-    // Check labels
     if (input.id) {
       const label = document.querySelector(`label[for="${CSS.escape(input.id)}"]`);
       if (label) texts.push(label.textContent);
     }
 
-    // Check parent elements (up to 3 levels)
     let el = input.parentElement;
     for (let i = 0; i < 3 && el; i++) {
       texts.push(el.textContent?.substring(0, 200) || '');
       el = el.parentElement;
     }
 
-    // Check placeholder
     if (input.placeholder) texts.push(input.placeholder);
 
-    // Check aria-label
     const ariaLabel = input.getAttribute('aria-label');
     if (ariaLabel) texts.push(ariaLabel);
 
@@ -204,7 +196,7 @@
   }
 
   function looksLikeOtpInput(input) {
-    return /\b(otp|code|token|verify|verification|passcode|auth)\b/.test(getInputHintText(input))
+    return /\b(otp|code|token|verify|verification|passcode|auth|pin)\b/.test(getInputHintText(input))
       || input.autocomplete === 'one-time-code';
   }
 
@@ -292,6 +284,10 @@
     return null;
   }
 
+  // ============================================================
+  // INPUT VALUE SETTING
+  // ============================================================
+
   function setInputValue(input, value) {
     const prototype = input instanceof window.HTMLTextAreaElement
       ? window.HTMLTextAreaElement.prototype
@@ -302,109 +298,36 @@
     nativeValueSetter.call(input, value);
   }
 
-  // Use the browser's editing pipeline — this is the only way to reliably
-  // set values on React/Vue/Angular controlled inputs. execCommand('insertText')
-  // triggers the same internal path as a real keystroke.
-  function execCommandInsert(input, value) {
-    input.focus();
-    // Select any existing content so we replace it
-    input.select?.();
-    // Some inputs don't support select(), fallback to setSelectionRange
-    try { input.setSelectionRange(0, input.value.length); } catch {}
-    return document.execCommand('insertText', false, value);
-  }
+  // Fill an input so React/Vue/Angular/Knockout accept the value.
+  // Key trick: reset React's _valueTracker BEFORE dispatching the input event.
+  // Without this, React compares the new value against its tracker, sees they
+  // match (native setter already updated it), and SILENTLY IGNORES the event.
+  // Source: https://github.com/facebook/react/issues/11488
+  function fillInputFrameworkAware(input, value) {
+    const lastValue = input.value;
 
-  function dispatchKeyEvent(input, type, key) {
-    try {
-      input.dispatchEvent(new KeyboardEvent(type, {
-        key,
-        code: key.length === 1 ? `Digit${key}` : '',
-        bubbles: true
-      }));
-    } catch {
-      // Some sites do not allow synthetic keyboard events with full payloads.
-    }
-  }
+    // Step 1: set DOM value via native setter
+    setInputValue(input, value);
 
-  function dispatchBeforeInputEvent(input, value, inputType = 'insertText') {
-    try {
-      input.dispatchEvent(new InputEvent('beforeinput', {
-        bubbles: true,
-        cancelable: true,
-        inputType,
-        data: value
-      }));
-    } catch {
-      // beforeinput is optional in synthetic flows.
-    }
-  }
-
-  function dispatchFillEvents(input, value, options = {}) {
-    const { segmented = false } = options;
-
-    if (segmented) {
-      try {
-        input.dispatchEvent(new InputEvent('input', {
-          inputType: 'insertText',
-          data: value,
-          bubbles: true
-        }));
-      } catch {
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-      }
-      return;
+    // Step 2: reset React's _valueTracker so it sees the change as new
+    const tracker = input._valueTracker;
+    if (tracker) {
+      tracker.setValue(lastValue);
     }
 
+    // Step 3: dispatch events — React listens for 'input' via delegation
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
-
-    try {
-      input.dispatchEvent(new InputEvent('input', {
-        inputType: 'insertText',
-        data: value,
-        bubbles: true
-      }));
-    } catch {
-      // Some sites/polyfills do not allow constructing InputEvent cleanly.
-    }
   }
 
-  function dispatchPasteEvent(input, value) {
-    let dataTransfer = null;
+  function dispatchFillEvents(input, value) {
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
 
-    try {
-      dataTransfer = new DataTransfer();
-      dataTransfer.setData('text/plain', value);
-    } catch {
-      dataTransfer = null;
-    }
-
-    try {
-      const pasteEvent = new ClipboardEvent('paste', {
-        bubbles: true,
-        cancelable: true,
-        clipboardData: dataTransfer || undefined
-      });
-
-      if (dataTransfer && !pasteEvent.clipboardData) {
-        Object.defineProperty(pasteEvent, 'clipboardData', { value: dataTransfer });
-      }
-
-      input.dispatchEvent(pasteEvent);
-    } catch {
-      // ClipboardEvent construction is inconsistent across sites/browsers.
-    }
-
-    try {
-      input.dispatchEvent(new InputEvent('beforeinput', {
-        bubbles: true,
-        cancelable: true,
-        inputType: 'insertFromPaste',
-        data: value
-      }));
-    } catch {
-      // beforeinput is optional for this fallback path.
-    }
+  function fillBackingOtpInput(input, code) {
+    setInputValue(input, code);
+    dispatchFillEvents(input, code);
   }
 
   function wait(ms) {
@@ -418,104 +341,101 @@
     });
   }
 
-  function fillBackingOtpInput(input, code) {
-    setInputValue(input, code);
-    dispatchFillEvents(input, code);
+  // ============================================================
+  // SEGMENTED OTP FILL STRATEGIES
+  // ============================================================
+
+  // Re-query segmented inputs from the DOM. Framework re-renders replace DOM
+  // nodes, so references from before a fill are stale.
+  async function refindSegmentedInputs(expectedCount, maxRetries = 5) {
+    for (let attempt = 0; attempt < maxRetries; attempt++) {
+      const candidates = [...document.querySelectorAll('input')].filter(inp => {
+        if (inp.type === 'hidden' || inp.disabled || inp.readOnly) return false;
+        const rect = inp.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) return false;
+        return isSingleCharacterInput(inp);
+      });
+
+      if (candidates.length >= expectedCount) {
+        return candidates
+          .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)
+          .slice(0, expectedCount);
+      }
+
+      await wait(50);
+    }
+    return null;
   }
 
-  // ── Segmented OTP fill strategies ──────────────────────────
-  // Every site handles segmented boxes differently. We try 3 approaches
-  // in order and stop at the first one that fills all boxes.
-
-  // Strategy A: Write to real clipboard → execCommand('paste').
-  // Chrome extensions with clipboardRead + clipboardWrite permissions can do
-  // execCommand('paste') — normal web pages can't, but extensions can.
-  // This triggers the browser's REAL paste pipeline, which fires the site's
-  // own paste handler. Most segmented OTP widgets auto-distribute pasted codes.
-  // Zero user interaction required.
-  async function tryClipboardPaste(inputs, code) {
+  // Strategy 1: Synthetic paste event on the first input.
+  // Nearly every OTP component library (react-otp-input, Vuetify, hand-rolled)
+  // has an onPaste handler that reads clipboardData, splits the text, and
+  // distributes across all boxes. We don't need execCommand('paste') — we
+  // construct a ClipboardEvent with a DataTransfer containing the full code.
+  function trySyntheticPaste(inputs, code) {
     const first = inputs[0];
-    if (!first || !document.contains(first)) return false;
+    if (!first) return false;
 
-    // Save whatever the user had on their clipboard so we can restore it
-    let previousClipboard = '';
-    try {
-      previousClipboard = await navigator.clipboard.readText();
-    } catch {
-      // Can't read — we'll still try to write + paste
-    }
+    first.focus();
 
     try {
-      // Step 1: Write code to the real system clipboard
-      await navigator.clipboard.writeText(code);
-      console.log('[OTP Filler] Code written to clipboard');
+      const dt = new DataTransfer();
+      dt.setData('text/plain', code);
+
+      const pasteEvent = new ClipboardEvent('paste', {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: dt
+      });
+
+      first.dispatchEvent(pasteEvent);
+      console.log('[OTP Filler] Synthetic paste dispatched');
+      return true;
     } catch (e) {
-      console.log('[OTP Filler] Clipboard write failed:', e.message);
+      console.log('[OTP Filler] Synthetic paste failed:', e.message);
       return false;
     }
-
-    // Step 2: Focus the first input and select any existing content
-    first.focus();
-    first.select?.();
-    try { first.setSelectionRange(0, first.value.length); } catch {}
-
-    // Step 3: Execute a REAL paste — browser reads from clipboard and
-    // fires native paste events that the site's framework handles
-    const pasted = document.execCommand('paste');
-    console.log('[OTP Filler] execCommand paste result:', pasted);
-
-    // Step 4: Restore the user's original clipboard content
-    // Don't leave the OTP code sitting in their clipboard
-    setTimeout(async () => {
-      try {
-        await navigator.clipboard.writeText(previousClipboard);
-        console.log('[OTP Filler] Clipboard restored');
-      } catch {
-        // Best-effort restore — not critical
-      }
-    }, 500);
-
-    return pasted;
   }
 
-  // Strategy B: execCommand('insertText') with the FULL code on box 0.
-  // Some sites detect multi-char input on the first box and auto-distribute.
-  // If that doesn't work, try character-by-character riding auto-advance.
-  async function tryExecCommandFill(inputs, code) {
-    const first = inputs[0];
-    if (!first || !document.contains(first)) return;
-
-    // First attempt: insert full code into box 0 (some sites distribute)
-    first.focus();
-    first.select?.();
-    try { first.setSelectionRange(0, first.value.length); } catch {}
-    document.execCommand('insertText', false, code);
-
-    // Check if the site auto-distributed
-    await wait(50);
+  // Strategy 2: _valueTracker reset + native setter, one box at a time.
+  // After each fill, re-query the DOM because framework re-renders may
+  // replace all input nodes.
+  async function fillSegmentedOneByOne(inputs, code) {
     const chars = code.split('').slice(0, inputs.length);
-    if (areSegmentedInputsFilled(inputs, chars)) return;
+    const inputCount = inputs.length;
+    let currentInputs = inputs;
 
-    // Clear what we just did (full code in box 0 is wrong)
-    first.focus();
-    first.select?.();
-    try { first.setSelectionRange(0, first.value.length); } catch {}
-    document.execCommand('delete');
-
-    // Second attempt: one char at a time, riding auto-advance
-    first.focus();
     for (let i = 0; i < chars.length; i++) {
-      document.execCommand('insertText', false, chars[i]);
-      await wait(30);
+      let box = currentInputs[i];
+
+      // Re-find if stale (framework replaced DOM nodes after previous fill)
+      if (!box || !document.contains(box)) {
+        console.log('[OTP Filler] Box', i, 'stale, re-querying...');
+        const fresh = await refindSegmentedInputs(inputCount);
+        if (fresh) {
+          currentInputs = fresh;
+          box = currentInputs[i];
+        }
+        if (!box || !document.contains(box)) {
+          console.log('[OTP Filler] Could not find box', i);
+          continue;
+        }
+      }
+
+      // Skip already-filled boxes
+      if (box.value === chars[i]) continue;
+
+      box.focus();
+      fillInputFrameworkAware(box, chars[i]);
+      await wait(80);
     }
   }
 
-  // Strategy C: Copy to clipboard + show "press Ctrl+V" toast.
-  // When nothing else works, at least save the user from switching to Gmail.
+  // Strategy 3: Clipboard fallback — copy code, show toast.
   async function clipboardFallback(inputs, code, sender) {
     try {
       await navigator.clipboard.writeText(code);
-      showToast(inputs[0], `Code from ${sender} copied — press Ctrl+V to paste`);
+      showToast(inputs[0], `${sender}: code copied — press Ctrl+V to paste`);
       return true;
     } catch {
       return false;
@@ -532,7 +452,6 @@
       port = chrome.runtime.connect({ name: 'otp-keepalive' });
       port.onDisconnect.addListener(() => {
         port = null;
-        // Service worker may have restarted — reconnect after brief delay
         if (otpField && document.contains(otpField)) {
           setTimeout(() => {
             if (!port && !runtimeInvalidated) {
@@ -567,8 +486,8 @@
     if (message.type === 'otp-error') {
       if (otpField) {
         const tooltip = message.error === 'auth_required'
-          ? 'Connect Gmail from the extension popup to autofill this code.'
-          : 'Gmail connection failed. Click the extension icon to reconnect.';
+          ? 'Connect a Google or Microsoft inbox from the extension popup to autofill this code.'
+          : 'Inbox connection failed. Click the extension icon to reconnect.';
         showTooltip(otpField, tooltip);
       }
     }
@@ -578,7 +497,6 @@
   // INPUT FILLING
   // ============================================================
   function fillCode(input, code, sender) {
-    // Safety checks from CEO review error map
     if (!document.contains(input)) return;
     if (input.readOnly || input.disabled) return;
 
@@ -587,44 +505,44 @@
       const chars = code.split('').slice(0, segmentedInputs.length);
       const backingInput = findBackingOtpInput(input, segmentedInputs, code);
 
-      // Fill any hidden backing input (some frameworks use one under the hood)
       if (backingInput) {
         fillBackingOtpInput(backingInput, code);
       }
 
       // Run the strategy cascade
       (async () => {
-        // Strategy A: Real clipboard + paste event
-        console.log('[OTP Filler] Trying clipboard paste...');
-        const pasteAttempted = await tryClipboardPaste(segmentedInputs, code);
+        // Strategy 1: Synthetic paste — let the component distribute
+        console.log('[OTP Filler] Trying synthetic paste...');
+        const pasted = trySyntheticPaste(segmentedInputs, code);
 
-        if (pasteAttempted) {
-          await wait(100); // Let the site's paste handler process
-          if (areSegmentedInputsFilled(segmentedInputs, chars)) {
-            console.log('[OTP Filler] ✓ Clipboard paste succeeded');
-            showToast(segmentedInputs[0], sender);
+        if (pasted) {
+          await wait(150);
+          // Re-query in case paste triggered re-render
+          const freshAfterPaste = await refindSegmentedInputs(segmentedInputs.length, 2) || segmentedInputs;
+          if (areSegmentedInputsFilled(freshAfterPaste, chars)) {
+            console.log('[OTP Filler] ✓ Synthetic paste succeeded!');
+            showToast(freshAfterPaste[0], sender);
             return;
           }
         }
 
-        // Strategy B: execCommand (full code on box 0, then char-by-char)
-        console.log('[OTP Filler] Paste did not fill all boxes, trying execCommand...');
-        await tryExecCommandFill(segmentedInputs, code);
+        // Strategy 2: _valueTracker + native setter, one at a time
+        console.log('[OTP Filler] Paste did not fill all, trying valueTracker method...');
+        await fillSegmentedOneByOne(segmentedInputs, code);
 
-        await wait(50);
-        if (areSegmentedInputsFilled(segmentedInputs, chars)) {
-          console.log('[OTP Filler] ✓ execCommand fill succeeded');
-          showToast(segmentedInputs[0], sender);
+        await wait(100);
+        const freshAfterFill = await refindSegmentedInputs(segmentedInputs.length, 2) || segmentedInputs;
+        if (areSegmentedInputsFilled(freshAfterFill, chars)) {
+          console.log('[OTP Filler] ✓ valueTracker fill succeeded!');
+          showToast(freshAfterFill[0], sender);
           return;
         }
 
-        // Strategy C: Copy to clipboard + "press Ctrl+V" notification
-        // The user still doesn't have to open Gmail — just one keypress
+        // Strategy 3: Copy to clipboard + toast
         console.log('[OTP Filler] Programmatic fill failed, using clipboard fallback');
         const copied = await clipboardFallback(segmentedInputs, code, sender);
 
         if (!copied) {
-          // Even clipboard failed — just show the code in the toast
           showToast(segmentedInputs[0], `Your code: ${code}`);
         }
       })();
@@ -632,24 +550,13 @@
       return;
     }
 
-    // Check maxLength — don't fill truncated codes in single-field UIs
+    // Single-field fill — also uses _valueTracker reset
     if (input.maxLength > 0 && code.length > input.maxLength) {
       code = code.substring(0, input.maxLength);
     }
 
-    // Focus the field
     input.focus();
-
-    // Try execCommand first — it goes through the browser's editing pipeline
-    // and React/Vue/Angular controlled inputs actually recognize it.
-    const execWorked = execCommandInsert(input, code);
-
-    if (!execWorked || input.value !== code) {
-      // Fallback: native setter + synthetic events
-      setInputValue(input, code);
-      dispatchFillEvents(input, code);
-    }
-
+    fillInputFrameworkAware(input, code);
     showToast(input, sender);
   }
 
@@ -658,8 +565,7 @@
   // ============================================================
   function showToast(input, sender) {
     const toast = document.createElement('div');
-    // If sender is a full message (from clipboard fallback), use it directly
-    const message = sender.includes('copied') || sender.includes('Your code')
+    const message = (sender.includes('copied') || sender.includes('Your code'))
       ? sender
       : `Filled code from ${sender}`;
     toast.textContent = message;
@@ -678,19 +584,16 @@
       pointerEvents: 'none'
     });
 
-    // Position near the input field
     const rect = input.getBoundingClientRect();
     toast.style.top = `${Math.max(8, rect.top - 40)}px`;
     toast.style.left = `${rect.left}px`;
 
     document.body.appendChild(toast);
 
-    // Fade in
     requestAnimationFrame(() => {
       toast.style.opacity = '1';
     });
 
-    // Auto-dismiss
     setTimeout(() => {
       toast.style.opacity = '0';
       setTimeout(() => toast.remove(), 300);
@@ -748,7 +651,6 @@
       subtree: true
     });
 
-    // Auto-disconnect after timeout
     observerTimer = setTimeout(stopObserver, OBSERVER_TIMEOUT_MS);
   }
 
@@ -786,7 +688,7 @@
   // FIELD FOUND HANDLER
   // ============================================================
   function onFieldFound(field, score) {
-    const isUpgrade = !!otpField; // Was there a previous field?
+    const isUpgrade = !!otpField;
     otpField = field;
     fieldScore = score || 0;
     console.log('[OTP Filler] Sending otp-field-found to background...', isUpgrade ? '(UPGRADE from previous field)' : '');
@@ -795,7 +697,7 @@
     safeSendMessage({
       type: 'otp-field-found',
       timestamp: Date.now(),
-      isUpgrade, // Tell background to restart polling with fresh timestamp
+      isUpgrade,
       pageContext: getPageContext()
     }).then(response => {
       if (!response) return;
@@ -804,9 +706,6 @@
       console.error('[OTP Filler] Failed to reach background:', err.message);
     });
 
-    // For multi-step flows: keep watching for an even better field
-    // (e.g., email input found first, then OTP input appears on step 2)
-    // Only stop observing if we have a very high-confidence field
     if (score < HIGH_CONFIDENCE_FIELD_SCORE) {
       console.log('[OTP Filler] Score < 60, keeping observer alive for potential upgrade...');
       startObserver();
@@ -818,8 +717,6 @@
   // ============================================================
   function scanForField() {
     if (otpField && !document.contains(otpField)) {
-      // SPAs often replace the old form node entirely. Reset so a fresh field
-      // can be detected and re-announced to the background worker.
       otpField = null;
       fieldScore = 0;
     }
@@ -836,15 +733,11 @@
       }
     });
 
-    // Only act if we found a qualifying field
     if (bestScore >= 30 && bestInput) {
-      // If we already have a field, only upgrade if the new one scores higher
-      // This handles multi-step logins: email input found first, then code input appears
       if (otpField && bestScore <= fieldScore) {
-        return true; // Already have an equal-or-better field
+        return true;
       }
 
-      // Skip if this is the exact same DOM element we already found
       if (otpField && bestInput === otpField) {
         return true;
       }
@@ -854,8 +747,6 @@
       if (bestScore >= HIGH_CONFIDENCE_FIELD_SCORE) {
         stopObserver();
       } else {
-        // Keep watching low-confidence matches because multi-step auth flows
-        // often render a better input after the first candidate appears.
         startObserver();
       }
       return true;
@@ -871,15 +762,13 @@
       startObserver();
     }
 
-    // SPA navigation: re-scan when the URL changes (pushState/popstate)
+    // SPA navigation: re-scan when the URL changes
     let lastUrl = location.href;
     const urlObserver = new MutationObserver(() => {
       if (location.href !== lastUrl) {
         lastUrl = location.href;
         console.log('[OTP Filler] SPA navigation detected:', lastUrl);
-        // Reset state for new "page"
         disconnectFlow(true);
-        // Small delay for the new page to render
         setTimeout(() => {
           if (!scanForField()) {
             startObserver();
@@ -894,7 +783,6 @@
     });
   }
 
-  // Run on document_idle (page is loaded)
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);
   } else {

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "OTP Filler",
   "version": "0.1.1",
-  "description": "Zero-click email verification code autofill from Gmail",
+  "description": "Zero-click email verification code autofill from Google and Microsoft inboxes",
   "permissions": [
     "identity",
     "storage",
@@ -33,6 +33,7 @@
     }
   ],
   "host_permissions": [
-    "https://www.googleapis.com/*"
+    "https://www.googleapis.com/*",
+    "https://graph.microsoft.com/*"
   ]
 }

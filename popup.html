@@ -296,8 +296,13 @@
     }
 
     .actions {
-      display: flex;
-      align-items: center;
+      display: grid;
+      gap: 10px;
+    }
+
+    .actions-connect {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 10px;
     }
 
@@ -324,7 +329,6 @@
     }
 
     .btn-primary {
-      flex: 1 1 auto;
       color: #ffffff;
       background: #0f141a;
       box-shadow: 0 14px 24px rgba(18, 24, 38, 0.12);
@@ -336,10 +340,20 @@
     }
 
     .btn-secondary {
-      flex: 0 0 auto;
       color: #1a212a;
       background: #ffffff;
       border: 1px solid var(--line-strong);
+    }
+
+    .btn-secondary-dark {
+      color: #1a212a;
+      background: #eef2f6;
+      border: 1px solid var(--line-strong);
+    }
+
+    .btn-secondary-dark:hover:not(:disabled) {
+      transform: translateY(-1px);
+      background: #f6f8fb;
     }
 
     .btn-secondary:hover:not(:disabled) {
@@ -357,7 +371,7 @@
         <div class="hero-top">
           <div class="brand">
             <div class="brand-name">OTP Filler</div>
-            <div class="brand-subtitle">Verification codes, filled when needed.</div>
+            <div class="brand-subtitle">Verification codes from Google and Microsoft inboxes.</div>
           </div>
           <div class="status-pill">
             <span class="status-dot disconnected" id="statusDot"></span>
@@ -365,7 +379,7 @@
           </div>
         </div>
 
-        <p class="hero-copy" id="statusText">Link Gmail and OTP Filler will only wake when a verification screen appears.</p>
+        <p class="hero-copy" id="statusText">Link a Google or Microsoft inbox and OTP Filler will only wake when a verification screen appears.</p>
 
         <div class="hero-meta">
           <div class="hero-chip" id="accountsCount">0 inboxes</div>
@@ -416,8 +430,11 @@
       </section>
 
       <div class="actions">
-        <button class="btn btn-primary" id="connectBtn">Connect Gmail</button>
-        <button class="btn btn-secondary hidden" id="disconnectBtn">Disconnect</button>
+        <div class="actions-connect">
+          <button class="btn btn-primary" id="connectGoogleBtn">Connect Google</button>
+          <button class="btn btn-secondary-dark" id="connectMicrosoftBtn">Connect Microsoft</button>
+        </div>
+        <button class="btn btn-secondary hidden" id="disconnectBtn">Disconnect All</button>
       </div>
     </div>
   </main>

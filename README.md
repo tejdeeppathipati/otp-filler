@@ -1,12 +1,12 @@
 # OTP Filler
 
-OTP Filler is a Manifest V3 Chrome extension that watches for verification-code inputs, starts Gmail polling only during an active verification flow, ranks recent emails against the current site, and autofills the best token it finds across any connected Gmail inbox.
+OTP Filler is a Manifest V3 Chrome extension that watches for verification-code inputs, starts inbox polling only during an active verification flow, ranks recent emails against the current site, and autofills the best token it finds across connected Google or Microsoft inboxes.
 
 ## What It Does
 
 1. `content.js` scans the current page for a likely verification field.
 2. When a field is found, it sends page context like hostname and title to `background.js`.
-3. `background.js` ensures at least one Gmail account is connected, starts a short polling session, fetches recent messages, and extracts candidate verification tokens.
+3. `background.js` checks for at least one connected inbox, starts a short polling session, fetches recent messages, and extracts candidate verification tokens.
 4. Candidate emails are ranked by token quality, verification language, recency, and site match across all connected inboxes.
 5. The best token is sent back to the page and filled into the input with framework-friendly events.
 6. Polling stops on success, timeout, disconnect, or page navigation.
@@ -25,13 +25,10 @@ flowchart LR
   D --> B
   C -- "Yes" --> E["Collect page context<br/>hostname, title, site tokens"]
   E --> F["Send otp-field-found to background.js"]
-  F --> G{"Any Gmail account connected?"}
-  G -- "No" --> H["Launch Google OAuth flow"]
-  H --> I{"Account connected?"}
-  I -- "No" --> J["Send auth error to page / popup badge"]
-  I -- "Yes" --> K["Start polling session"]
+  F --> G{"Any inbox connected?"}
+  G -- "No" --> J["Send auth error to page / popup badge"]
   G -- "Yes" --> K
-  K --> L["Fetch recent Gmail messages from connected inboxes"]
+  K --> L["Fetch recent inbox messages from connected accounts"]
   L --> M["Fetch message details for unseen message IDs"]
   M --> N["Extract candidate verification tokens"]
   N --> O["Rank by token quality, verification language, recency, and site match"]
@@ -143,4 +140,4 @@ This keeps the service worker mostly idle outside active verification flows whil
 2. Enable Developer Mode.
 3. Click Load unpacked.
 4. Select this project folder.
-5. Open the extension popup and connect one or more Gmail accounts.
+5. Open the extension popup and connect one or more Google inboxes. To enable Microsoft 365 / Outlook inboxes, add your Microsoft Entra app client ID in `background.js` first.

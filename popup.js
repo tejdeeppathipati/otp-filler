@@ -18,12 +18,15 @@ const statsBox = document.getElementById('statsBox');
 const statsFills = document.getElementById('statsFills');
 const statsTabSwitches = document.getElementById('statsTabSwitches');
 const statsTimeSaved = document.getElementById('statsTimeSaved');
-const connectBtn = document.getElementById('connectBtn');
+const connectGoogleBtn = document.getElementById('connectGoogleBtn');
+const connectMicrosoftBtn = document.getElementById('connectMicrosoftBtn');
 const disconnectBtn = document.getElementById('disconnectBtn');
+const MAX_CONNECTED_ACCOUNTS = 5;
 
 let currentAccounts = [];
 let currentLastFill = null;
 let currentStats = null;
+let currentMaxAccounts = MAX_CONNECTED_ACCOUNTS;
 
 function getTimeAgo(timestamp) {
   const seconds = Math.floor((Date.now() - timestamp) / 1000);
@@ -55,12 +58,13 @@ function getAccountInitials(account) {
 }
 
 function getAccountSubtitle(account) {
+  const providerLabel = account.provider === 'microsoft' ? 'Microsoft' : 'Google';
   if (account.displayName && account.displayName !== account.email) {
-    return account.email;
+    return `${providerLabel} · ${account.email}`;
   }
 
   const domain = account.email.split('@')[1];
-  return domain ? `${domain} inbox` : 'Connected Gmail inbox';
+  return domain ? `${providerLabel} · ${domain}` : `${providerLabel} inbox`;
 }
 
 function renderAccounts(accounts) {
@@ -91,25 +95,33 @@ function renderAccounts(accounts) {
   }
 }
 
-function updateUI(accounts, lastFill, stats) {
+function updateUI(accounts, lastFill, stats, maxAccounts = MAX_CONNECTED_ACCOUNTS) {
   currentAccounts = accounts;
   currentLastFill = lastFill;
   currentStats = stats;
-  connectBtn.disabled = false;
+  currentMaxAccounts = maxAccounts || MAX_CONNECTED_ACCOUNTS;
+  connectGoogleBtn.disabled = false;
+  connectMicrosoftBtn.disabled = false;
   disconnectBtn.disabled = false;
 
   const connected = accounts.length > 0;
   const accountCount = accounts.length;
   const accountLabel = `${accountCount} inbox${accountCount === 1 ? '' : 'es'}`;
+  const atAccountLimit = accountCount >= currentMaxAccounts;
 
   statusDot.className = `status-dot ${connected ? 'connected' : 'disconnected'}`;
   statusBadgeText.textContent = connected ? 'Ready' : 'Offline';
   statusText.textContent = connected
     ? `Watching ${accountLabel}. It wakes only when a verification field appears, then checks recent mail and fills the best match.`
-    : 'Connect Gmail and it will wait for a real verification screen before checking mail.';
-  statusNote.textContent = connected ? 'Smart matching' : 'Event-driven polling';
-  accountsCount.textContent = accountLabel;
-  connectBtn.textContent = connected ? 'Add Gmail' : 'Connect Gmail';
+    : 'Connect a Google or Microsoft inbox and it will wait for a real verification screen before checking mail.';
+  statusNote.textContent = connected
+    ? `${accountCount}/${currentMaxAccounts} connected`
+    : `Google Workspace and Microsoft 365 supported`;
+  accountsCount.textContent = `${accountLabel} / ${currentMaxAccounts} max`;
+  connectGoogleBtn.textContent = atAccountLimit ? 'Limit Reached' : connected ? 'Add Google' : 'Connect Google';
+  connectMicrosoftBtn.textContent = atAccountLimit ? 'Limit Reached' : connected ? 'Add Microsoft' : 'Connect Microsoft';
+  connectGoogleBtn.disabled = atAccountLimit;
+  connectMicrosoftBtn.disabled = atAccountLimit;
 
   accountsBox.classList.toggle('hidden', !connected);
   disconnectBtn.classList.toggle('hidden', !connected);
@@ -124,8 +136,9 @@ function updateUI(accounts, lastFill, stats) {
     lastFillBox.classList.remove('hidden');
     lastFillTime.textContent = getTimeAgo(lastFill.time);
     lastFillCode.textContent = lastFill.code;
+    const providerLabel = lastFill.provider === 'microsoft' ? 'Microsoft' : 'Google';
     lastFillSource.textContent = lastFill.accountEmail
-      ? `${lastFill.sender} via ${lastFill.accountEmail}`
+      ? `${lastFill.sender} via ${providerLabel} · ${lastFill.accountEmail}`
       : `${lastFill.sender}`;
   } else {
     lastFillBox.classList.add('hidden');
@@ -158,23 +171,59 @@ chrome.runtime.sendMessage({ type: 'get-status' }, (response) => {
     return;
   }
 
-  updateUI(response.accounts || [], response.lastFill || null, response.stats || null);
+  updateUI(
+    response.accounts || [],
+    response.lastFill || null,
+    response.stats || null,
+    response.maxAccounts || MAX_CONNECTED_ACCOUNTS
+  );
 });
 
-connectBtn.addEventListener('click', () => {
-  connectBtn.textContent = 'Connecting...';
-  connectBtn.disabled = true;
+function updateStatusWithConnectError(response) {
+  statusText.textContent = response?.error === 'max_accounts'
+    ? `You can connect up to ${response.maxAccounts || currentMaxAccounts} inboxes.`
+    : response?.error === 'microsoft_not_configured'
+      ? 'Microsoft inbox support needs a Microsoft app client ID in background.js.'
+      : 'Connection failed. Try again.';
+}
 
-  chrome.runtime.sendMessage({ type: 'connect-gmail' }, (response) => {
-    connectBtn.disabled = false;
+function handleConnectResponse(response) {
+  if (response?.success) {
+    updateUI(
+      response.accounts || [],
+      currentLastFill,
+      currentStats,
+      response.maxAccounts || currentMaxAccounts
+    );
+    return;
+  }
 
-    if (response?.success) {
-      updateUI(response.accounts || [], currentLastFill, currentStats);
-      return;
-    }
+  updateUI(
+    currentAccounts,
+    currentLastFill,
+    currentStats,
+    response?.maxAccounts || currentMaxAccounts
+  );
+  updateStatusWithConnectError(response);
+}
 
-    updateUI(currentAccounts, currentLastFill, currentStats);
-    statusText.textContent = 'Connection failed. Try again.';
+connectGoogleBtn.addEventListener('click', () => {
+  connectGoogleBtn.textContent = 'Connecting...';
+  connectGoogleBtn.disabled = true;
+
+  chrome.runtime.sendMessage({ type: 'connect-google' }, (response) => {
+    connectGoogleBtn.disabled = false;
+    handleConnectResponse(response);
+  });
+});
+
+connectMicrosoftBtn.addEventListener('click', () => {
+  connectMicrosoftBtn.textContent = 'Connecting...';
+  connectMicrosoftBtn.disabled = true;
+
+  chrome.runtime.sendMessage({ type: 'connect-microsoft' }, (response) => {
+    connectMicrosoftBtn.disabled = false;
+    handleConnectResponse(response);
   });
 });
 
@@ -185,11 +234,11 @@ disconnectBtn.addEventListener('click', () => {
     disconnectBtn.disabled = false;
 
     if (response?.success) {
-      updateUI([], null, currentStats);
+      updateUI([], null, currentStats, currentMaxAccounts);
       return;
     }
 
-    updateUI(currentAccounts, currentLastFill, currentStats);
+    updateUI(currentAccounts, currentLastFill, currentStats, currentMaxAccounts);
     statusText.textContent = 'Disconnect failed. Try again.';
   });
 });
