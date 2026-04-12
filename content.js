@@ -15,6 +15,8 @@
   const TOAST_DURATION_MS = 3000;
   const HIGH_CONFIDENCE_FIELD_SCORE = 60;
   const RETRY_SIGNAL_COOLDOWN_MS = 5000;
+  const LINK_TOAST_REPEAT_COOLDOWN_MS = 10 * 60 * 1000;
+  const OPENED_LINK_REPEAT_COOLDOWN_MS = 10 * 60 * 1000;
   const OTP_NEARBY_PATTERNS = [
     /verification/i,
     /verify/i,
@@ -86,6 +88,10 @@
   let feedbackTimer = null;
   let pendingManualRecovery = null;
   let lastRetrySignalAt = 0;
+  let lastLinkToastKey = '';
+  let lastLinkToastAt = 0;
+  let lastOpenedVerificationLinkUrl = '';
+  let lastOpenedVerificationLinkAt = 0;
 
   function isRecoverableRuntimeError(error) {
     const message = error?.message || '';
@@ -152,6 +158,28 @@
   // ============================================================
   // OTP FIELD DETECTION
   // ============================================================
+  function getPageBrandTokens() {
+    const sources = [
+      document.title || '',
+      document.querySelector('h1')?.textContent || '',
+      document.querySelector('h2')?.textContent || '',
+      document.querySelector('[aria-label*="company" i]')?.textContent || '',
+      (document.body?.innerText || '').slice(0, 800)
+    ];
+
+    const tokens = new Set();
+    for (const source of sources) {
+      for (const token of (source.toLowerCase().match(/[a-z0-9]+/g) || [])) {
+        if (token.length < 4) continue;
+        if (PAGE_TOKEN_STOPWORDS.has(token)) continue;
+        if (/^\d+$/.test(token)) continue;
+        tokens.add(token);
+      }
+    }
+
+    return [...tokens].slice(0, 24);
+  }
+
   function getPageContext() {
     const hostname = window.location.hostname.toLowerCase();
     const siteTokens = hostname.split('.')
@@ -162,7 +190,8 @@
       url: window.location.href,
       hostname,
       title: document.title || '',
-      siteTokens: [...new Set(siteTokens)]
+      siteTokens: [...new Set(siteTokens)],
+      pageBrandTokens: getPageBrandTokens()
     };
   }
 
@@ -797,7 +826,7 @@
     }
 
     if (message.type === 'verification-link') {
-      handleVerificationLink(message.url, message.sender, message.linkText);
+      handleVerificationLink(message.url, message.sender, message.linkText, Boolean(message.autoOpen));
     }
 
     if (message.type === 'otp-timeout') {
@@ -912,12 +941,51 @@
   // ============================================================
   // VERIFICATION LINK HANDLING
   // ============================================================
-  function handleVerificationLink(url, sender, linkText) {
-    console.log('[OTP Filler] Verification link found from', sender, ':', url);
-    showLinkToast(`${sender} sent a verification link`, url);
+  function openVerificationLink(url) {
+    const now = Date.now();
+    if (
+      url === lastOpenedVerificationLinkUrl &&
+      (now - lastOpenedVerificationLinkAt) < OPENED_LINK_REPEAT_COOLDOWN_MS
+    ) {
+      return Promise.resolve(false);
+    }
+
+    return safeSendMessage({ type: 'open-verification-link', url }).then((response) => {
+      if (response?.success) {
+        lastOpenedVerificationLinkUrl = url;
+        lastOpenedVerificationLinkAt = now;
+        return true;
+      }
+      return false;
+    });
   }
 
-  function showLinkToast(message, url) {
+  function handleVerificationLink(url, sender, linkText, autoOpen = false) {
+    console.log('[OTP Filler] Verification link found from', sender, ':', url);
+
+    if (autoOpen) {
+      openVerificationLink(url).then((opened) => {
+        if (opened) {
+          showLinkToast(`${sender} verification link opened`, url, true);
+          return;
+        }
+        showLinkToast(`${sender} sent a verification link`, url, false);
+      });
+      return;
+    }
+
+    showLinkToast(`${sender} sent a verification link`, url, false);
+  }
+
+  function showLinkToast(message, url, alreadyOpened = false) {
+    const toastKey = `${message}::${url || ''}`;
+    const now = Date.now();
+    if (!url && toastKey === lastLinkToastKey && (now - lastLinkToastAt) < LINK_TOAST_REPEAT_COOLDOWN_MS) {
+      return;
+    }
+    lastLinkToastKey = toastKey;
+    lastLinkToastAt = now;
+
     // Remove any existing link toast
     const existing = document.getElementById('__otp-filler-link-toast');
     if (existing) existing.remove();
@@ -963,7 +1031,7 @@
       });
 
       const openBtn = document.createElement('button');
-      openBtn.textContent = 'Open link';
+      openBtn.textContent = alreadyOpened ? 'Open again' : 'Open now';
       Object.assign(openBtn.style, {
         flex: '1',
         padding: '8px 14px',
@@ -977,10 +1045,11 @@
         fontFamily: 'inherit'
       });
       openBtn.addEventListener('click', () => {
-        window.open(url, '_blank');
-        container.style.opacity = '0';
-        container.style.transform = 'translateY(10px)';
-        setTimeout(() => container.remove(), 300);
+        openVerificationLink(url).then(() => {
+          container.style.opacity = '0';
+          container.style.transform = 'translateY(10px)';
+          setTimeout(() => container.remove(), 300);
+        });
       });
 
       const dismissBtn = document.createElement('button');
@@ -1205,6 +1274,10 @@
     magicLinkPage = false;
     fieldScore = 0;
     lastRetrySignalAt = 0;
+    lastLinkToastKey = '';
+    lastLinkToastAt = 0;
+    lastOpenedVerificationLinkUrl = '';
+    lastOpenedVerificationLinkAt = 0;
     stopObserver();
   }
 

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "OTP Filler",
+  "name": "AutoVerify",
   "version": "0.1.1",
-  "description": "Zero-click email verification code autofill from Google and Microsoft inboxes",
+  "description": "Zero-click email verification code autofill. Watches your Gmail and Outlook for OTP codes and verification links, fills them automatically.",
   "permissions": [
     "identity",
     "storage",

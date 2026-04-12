@@ -3,53 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>OTP Filler - Zero-click verification code autofill</title>
-  <meta name="description" content="Chrome extension that auto-fills email verification codes from Gmail and Outlook. No tab switching, no copy-paste. Just works.">
+  <title>AutoVerify — Verification codes, filled from your inbox</title>
+  <meta name="description" content="Browser extension that watches your Gmail and Outlook for verification codes and fills them on any site. No tab switching, no copy-paste.">
+  <meta property="og:title" content="AutoVerify — Verification codes, filled from your inbox">
+  <meta property="og:description" content="Browser extension. Watches Gmail and Outlook. Fills codes automatically. No tab switching.">
+  <meta property="og:type" content="website">
   <link rel="icon" href="../icons/icon48.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300..700;1,9..40,300..700&display=swap" rel="stylesheet">
   <style>
-    :root {
-      --bg: #f3f4f6;
-      --surface: #ffffff;
-      --ink: #111318;
-      --secondary: #49505d;
-      --muted: #697180;
-      --border: rgba(17, 19, 24, 0.08);
-      --accent: #111318;
-      --accent-soft: rgba(17, 19, 24, 0.06);
-      --success: #1f7a4d;
-      --success-bg: rgba(31, 122, 77, 0.08);
-      --radius: 20px;
-      --radius-sm: 14px;
-      --shadow: 0 1px 3px rgba(0,0,0,0.04), 0 8px 24px rgba(0,0,0,0.06);
-      --shadow-lg: 0 4px 12px rgba(0,0,0,0.04), 0 24px 64px rgba(0,0,0,0.10);
-    }
-
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #0a0a0b;
-        --surface: #141416;
-        --ink: #efefef;
-        --secondary: rgba(239,239,239,0.74);
-        --muted: rgba(239,239,239,0.46);
-        --border: rgba(255,255,255,0.07);
-        --accent: #efefef;
-        --accent-soft: rgba(255,255,255,0.06);
-        --success: #9ed6b7;
-        --success-bg: rgba(158,214,183,0.10);
-        --shadow: 0 1px 3px rgba(0,0,0,0.2), 0 8px 24px rgba(0,0,0,0.25);
-        --shadow-lg: 0 4px 12px rgba(0,0,0,0.2), 0 24px 64px rgba(0,0,0,0.4);
-      }
-    }
-
     * { margin: 0; padding: 0; box-sizing: border-box; }
 
     html {
-      font-family: "Avenir Next", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
-      background: var(--bg);
-      color: var(--ink);
+      font-family: "DM Sans", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+      background: #faf9f7;
+      color: #1c1917;
       -webkit-font-smoothing: antialiased;
       text-rendering: optimizeLegibility;
-      scroll-behavior: smooth;
     }
 
     body {
@@ -57,296 +28,623 @@
       overflow-x: hidden;
     }
 
-    /* ── Layout ── */
-    .container {
-      max-width: 860px;
-      margin: 0 auto;
-      padding: 0 24px;
-    }
+    a { color: inherit; }
 
-    section {
-      padding: 80px 0;
+    .w {
+      max-width: 1060px;
+      margin: 0 auto;
+      padding: 0 32px;
     }
 
     /* ── Nav ── */
     nav {
-      position: fixed;
-      top: 0;
-      left: 0;
-      right: 0;
-      z-index: 100;
-      padding: 14px 24px;
-      background: rgba(243,244,246,0.82);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
-      border-bottom: 1px solid var(--border);
-    }
-
-    @media (prefers-color-scheme: dark) {
-      nav { background: rgba(10,10,11,0.85); }
+      padding: 16px 32px;
+      border-bottom: 1px solid rgba(28,25,23,0.06);
     }
 
     .nav-inner {
-      max-width: 860px;
+      max-width: 1060px;
       margin: 0 auto;
       display: flex;
       align-items: center;
       justify-content: space-between;
     }
 
-    .nav-brand {
+    .nav-left {
       display: flex;
       align-items: center;
       gap: 10px;
-      text-decoration: none;
-      color: var(--ink);
     }
 
     .nav-logo {
       width: 28px;
       height: 28px;
-      border-radius: 8px;
     }
 
-    .nav-name {
+    .nav-left span {
       font-size: 15px;
-      font-weight: 700;
+      font-weight: 600;
       letter-spacing: -0.02em;
     }
 
-    .nav-links {
+    .nav-right {
       display: flex;
       align-items: center;
-      gap: 24px;
+      gap: 28px;
     }
 
-    .nav-links a {
+    .nav-link {
+      font-size: 14px;
+      font-weight: 500;
+      color: #78716c;
+      text-decoration: none;
+    }
+
+    .nav-link:hover { color: #1c1917; }
+
+    .nav-cta {
       font-size: 13px;
       font-weight: 600;
-      color: var(--muted);
+      color: #faf9f7;
+      background: #1c1917;
+      padding: 9px 18px;
+      border-radius: 10px;
       text-decoration: none;
-      transition: color 0.15s;
-    }
-
-    .nav-links a:hover { color: var(--ink); }
-
-    .btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 10px 20px;
-      border-radius: 12px;
-      font-size: 13px;
-      font-weight: 700;
-      text-decoration: none;
-      transition: all 0.15s ease;
-      border: none;
-      cursor: pointer;
       letter-spacing: -0.01em;
     }
 
-    .btn-primary {
-      background: var(--ink);
-      color: var(--bg);
-    }
-
-    .btn-primary:hover {
-      transform: translateY(-1px);
-      box-shadow: 0 6px 20px rgba(0,0,0,0.15);
-    }
-
-    .btn-outline {
-      background: transparent;
-      color: var(--ink);
-      border: 1px solid var(--border);
-    }
-
-    .btn-outline:hover {
-      background: var(--accent-soft);
-    }
-
-    .btn-sm {
-      padding: 8px 16px;
-      font-size: 12px;
-    }
-
-    .btn svg {
-      width: 16px;
-      height: 16px;
-    }
+    .nav-cta:hover { background: #292524; }
 
     /* ── Hero ── */
     .hero {
-      padding-top: 140px;
-      padding-bottom: 80px;
-      text-align: center;
-    }
-
-    .hero-badge {
-      display: inline-flex;
+      padding: 72px 0 0;
+      display: grid;
+      grid-template-columns: 1.1fr 0.9fr;
+      gap: 56px;
       align-items: center;
-      gap: 6px;
-      padding: 6px 14px;
-      border-radius: 100px;
-      background: var(--success-bg);
-      color: var(--success);
-      font-size: 12px;
-      font-weight: 600;
-      margin-bottom: 24px;
     }
 
-    .hero-badge-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: var(--success);
+    @media (max-width: 760px) {
+      .hero {
+        grid-template-columns: 1fr;
+        gap: 40px;
+        padding: 48px 0 0;
+      }
+      .hero-product { order: -1; }
     }
 
-    .hero h1 {
-      font-size: clamp(36px, 6vw, 54px);
-      font-weight: 800;
+    .hero-text h1 {
+      font-size: clamp(32px, 4.4vw, 46px);
+      font-weight: 700;
+      line-height: 1.1;
       letter-spacing: -0.035em;
-      line-height: 1.08;
-      margin-bottom: 16px;
     }
 
-    .hero p {
-      font-size: clamp(16px, 2.2vw, 19px);
-      color: var(--secondary);
-      line-height: 1.5;
-      max-width: 520px;
-      margin: 0 auto 32px;
+    .hero-text h1 .subtle {
+      color: #a8a29e;
+    }
+
+    .hero-text p {
+      margin-top: 16px;
+      font-size: 16px;
+      font-weight: 400;
+      line-height: 1.6;
+      color: #57534e;
+      max-width: 440px;
     }
 
     .hero-actions {
+      margin-top: 28px;
       display: flex;
       align-items: center;
-      justify-content: center;
-      gap: 12px;
+      gap: 16px;
       flex-wrap: wrap;
     }
 
-    .hero-actions .btn-primary {
-      padding: 14px 28px;
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: inherit;
       font-size: 15px;
-      border-radius: 14px;
-    }
-
-    /* ── Demo mockup ── */
-    .demo-wrap {
-      margin-top: 56px;
-      position: relative;
-    }
-
-    .demo-card {
-      max-width: 400px;
-      margin: 0 auto;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      box-shadow: var(--shadow-lg);
-      padding: 28px 24px;
-      text-align: left;
-    }
-
-    .demo-site-label {
-      font-size: 11px;
       font-weight: 600;
-      color: var(--muted);
-      letter-spacing: 0.03em;
+      letter-spacing: -0.01em;
+      color: #faf9f7;
+      background: #1c1917;
+      padding: 12px 24px;
+      border-radius: 12px;
+      text-decoration: none;
+      border: none;
+      cursor: pointer;
+    }
+
+    .btn-primary:hover { background: #292524; }
+
+    .btn-primary svg {
+      width: 18px;
+      height: 18px;
+      fill: currentColor;
+    }
+
+    .hero-meta {
+      font-size: 13px;
+      font-weight: 450;
+      color: #a8a29e;
+      letter-spacing: -0.01em;
+    }
+
+    /* browser badges */
+    .browser-badges {
+      margin-top: 20px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .browser-badge {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      border: 1px solid rgba(28,25,23,0.08);
+      background: #fff;
+      display: grid;
+      place-items: center;
+    }
+
+    .browser-badge svg {
+      width: 18px;
+      height: 18px;
+    }
+
+    .browser-badge.coming {
+      opacity: 0.35;
+    }
+
+    /* ── Popup mockup ── */
+    .hero-product {
+      display: flex;
+      justify-content: center;
+    }
+
+    .mock-phone {
+      width: 300px;
+      border-radius: 28px;
+      border: 1px solid rgba(28,25,23,0.08);
+      background: #f5f5f4;
+      box-shadow:
+        0 1px 3px rgba(0,0,0,0.04),
+        0 12px 32px rgba(0,0,0,0.06),
+        0 32px 64px rgba(0,0,0,0.03);
+      padding: 8px;
+    }
+
+    .mock-inner {
+      border-radius: 22px;
+      background: #fff;
+      overflow: hidden;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .mock-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      border-radius: 16px;
+      border: 1px solid rgba(28,25,23,0.06);
+      background: #faf9f7;
+    }
+
+    .mock-brand {
+      font-size: 14px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+
+    .mock-badge-active {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: 1px solid rgba(31,122,77,0.2);
+      background: rgba(31,122,77,0.08);
+      display: grid;
+      place-items: center;
+    }
+
+    .mock-badge-active svg {
+      width: 14px;
+      height: 14px;
+      stroke: #1f7a4d;
+      fill: none;
+      stroke-width: 2;
+      stroke-linecap: round;
+    }
+
+    .mock-panel {
+      padding: 12px;
+      border-radius: 16px;
+      border: 1px solid rgba(28,25,23,0.06);
+      background: #faf9f7;
+    }
+
+    .mock-panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+
+    .mock-panel-title {
+      font-size: 10px;
+      font-weight: 600;
+      color: #a8a29e;
+      letter-spacing: 0.01em;
+    }
+
+    .mock-panel-meta {
+      font-size: 11px;
+      font-weight: 550;
+      color: #78716c;
+    }
+
+    .mock-account {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 12px;
+      border: 1px solid rgba(28,25,23,0.05);
+      background: #fff;
+    }
+
+    .mock-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #1f7a4d;
+      flex-shrink: 0;
+    }
+
+    .mock-email {
+      font-size: 12px;
+      font-weight: 580;
+      color: #1c1917;
+    }
+
+    .mock-divider {
+      height: 1px;
+      background: rgba(28,25,23,0.06);
+      margin: 4px 0;
+    }
+
+    .mock-fill-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .mock-code {
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .mock-source {
+      font-size: 11px;
+      color: #78716c;
+      font-weight: 450;
+      margin-top: 4px;
+    }
+
+    .mock-stats {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 6px;
+    }
+
+    .mock-stat {
+      text-align: center;
+      padding: 10px 4px;
+      border-radius: 12px;
+      border: 1px solid rgba(28,25,23,0.05);
+      background: #fff;
+    }
+
+    .mock-stat-val {
+      font-size: 15px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+
+    .mock-stat-label {
+      font-size: 9.5px;
+      font-weight: 500;
+      color: #a8a29e;
+      margin-top: 2px;
+    }
+
+    .mock-buttons {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      padding: 10px 12px;
+      border-radius: 16px;
+      border: 1px solid rgba(28,25,23,0.06);
+      background: #faf9f7;
+    }
+
+    .mock-btn {
+      padding: 10px;
+      border-radius: 99px;
+      font-size: 12px;
+      font-weight: 620;
+      text-align: center;
+      letter-spacing: -0.01em;
+    }
+
+    .mock-btn-dark {
+      background: #1c1917;
+      color: #faf9f7;
+    }
+
+    .mock-btn-light {
+      background: #fff;
+      color: #1c1917;
+      border: 1px solid rgba(28,25,23,0.08);
+    }
+
+    /* ── Section shared ── */
+    .section {
+      padding: 80px 0;
+      border-top: 1px solid rgba(28,25,23,0.06);
+    }
+
+    .section-label {
+      font-size: 12px;
+      font-weight: 650;
+      letter-spacing: 0.06em;
       text-transform: uppercase;
+      color: #a8a29e;
+      margin-bottom: 32px;
+    }
+
+    /* ── How it works ── */
+    .how-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 1px;
+      background: rgba(28,25,23,0.06);
+      border-radius: 18px;
+      overflow: hidden;
+    }
+
+    @media (max-width: 600px) {
+      .how-grid { grid-template-columns: 1fr; }
+    }
+
+    .how-item {
+      background: #fff;
+      padding: 28px 24px;
+    }
+
+    .how-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: #f5f5f4;
+      font-size: 12px;
+      font-weight: 650;
+      color: #78716c;
       margin-bottom: 14px;
     }
 
-    .demo-heading {
-      font-size: 18px;
-      font-weight: 700;
+    .how-item h3 {
+      font-size: 16px;
+      font-weight: 620;
       letter-spacing: -0.02em;
       margin-bottom: 6px;
     }
 
-    .demo-subtext {
-      font-size: 13px;
-      color: var(--muted);
-      margin-bottom: 20px;
-    }
-
-    .demo-boxes {
-      display: flex;
-      gap: 8px;
-      margin-bottom: 16px;
-    }
-
-    .demo-box {
-      width: 44px;
-      height: 52px;
-      border-radius: 10px;
-      border: 2px solid var(--border);
-      display: grid;
-      place-items: center;
-      font-size: 22px;
-      font-weight: 800;
-      color: var(--ink);
-      font-variant-numeric: tabular-nums;
-    }
-
-    .demo-box.filled {
-      border-color: var(--success);
-      background: var(--success-bg);
-      color: var(--success);
-    }
-
-    .demo-toast {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 8px 14px;
-      border-radius: 10px;
-      background: var(--ink);
-      color: var(--bg);
-      font-size: 12px;
-      font-weight: 600;
-    }
-
-    .demo-toast svg {
-      width: 14px;
-      height: 14px;
-      color: var(--success);
-    }
-
-    @media (prefers-color-scheme: dark) {
-      .demo-toast svg { color: #9ed6b7; }
+    .how-item p {
+      font-size: 14px;
+      font-weight: 400;
+      color: #78716c;
+      line-height: 1.55;
     }
 
     /* ── Features ── */
-    .features {
+    .features-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-      gap: 12px;
+      grid-template-columns: 1fr 1fr;
+      gap: 1px;
+      background: rgba(28,25,23,0.06);
+      border-radius: 18px;
+      overflow: hidden;
+    }
+
+    @media (max-width: 600px) {
+      .features-grid { grid-template-columns: 1fr; }
     }
 
     .feature {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
+      background: #fff;
       padding: 24px;
-      box-shadow: var(--shadow);
     }
 
-    .feature-icon {
-      width: 40px;
-      height: 40px;
-      border-radius: 12px;
-      background: var(--accent-soft);
+    .feature h3 {
+      font-size: 15px;
+      font-weight: 620;
+      letter-spacing: -0.01em;
+      margin-bottom: 4px;
+    }
+
+    .feature p {
+      font-size: 13.5px;
+      font-weight: 400;
+      color: #78716c;
+      line-height: 1.5;
+    }
+
+    .feature-tag {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 650;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      padding: 3px 7px;
+      border-radius: 5px;
+      margin-bottom: 8px;
+    }
+
+    .tag-new {
+      color: #1f7a4d;
+      background: rgba(31,122,77,0.08);
+    }
+
+    /* ── Coming soon ── */
+    .coming-grid {
       display: grid;
-      place-items: center;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 1px;
+      background: rgba(28,25,23,0.06);
+      border-radius: 18px;
+      overflow: hidden;
+    }
+
+    @media (max-width: 600px) {
+      .coming-grid { grid-template-columns: 1fr; }
+    }
+
+    .coming-item {
+      background: #fff;
+      padding: 24px;
+    }
+
+    .coming-item h3 {
+      font-size: 15px;
+      font-weight: 620;
+      letter-spacing: -0.01em;
+      margin-bottom: 4px;
+      color: #57534e;
+    }
+
+    .coming-item p {
+      font-size: 13.5px;
+      font-weight: 400;
+      color: #a8a29e;
+      line-height: 1.5;
+    }
+
+    .coming-tag {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 650;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      color: #a8a29e;
+      background: rgba(28,25,23,0.04);
+      padding: 3px 7px;
+      border-radius: 5px;
+      margin-bottom: 8px;
+    }
+
+    /* ── Privacy ── */
+    .privacy-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1px;
+      background: rgba(28,25,23,0.06);
+      border-radius: 18px;
+      overflow: hidden;
+    }
+
+    @media (max-width: 600px) {
+      .privacy-grid { grid-template-columns: 1fr; }
+    }
+
+    .priv-item {
+      background: #fff;
+      padding: 24px;
+    }
+
+    .priv-item strong {
+      display: block;
+      font-size: 15px;
+      font-weight: 620;
+      letter-spacing: -0.01em;
+      margin-bottom: 4px;
+    }
+
+    .priv-item span {
+      font-size: 13.5px;
+      font-weight: 400;
+      color: #78716c;
+      line-height: 1.5;
+    }
+
+    /* ── Feedback ── */
+    .feedback-section {
+      padding: 80px 0;
+      border-top: 1px solid rgba(28,25,23,0.06);
+    }
+
+    .feedback-inner {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1px;
+      background: rgba(28,25,23,0.06);
+      border-radius: 18px;
+      overflow: hidden;
+    }
+
+    @media (max-width: 600px) {
+      .feedback-inner { grid-template-columns: 1fr; }
+    }
+
+    .feedback-card {
+      background: #fff;
+      padding: 28px 24px;
+    }
+
+    .feedback-card h3 {
+      font-size: 16px;
+      font-weight: 620;
+      letter-spacing: -0.02em;
+      margin-bottom: 6px;
+    }
+
+    .feedback-card p {
+      font-size: 14px;
+      font-weight: 400;
+      color: #78716c;
+      line-height: 1.55;
       margin-bottom: 14px;
     }
 
-    .feature-icon svg {
-      width: 20px;
-      height: 20px;
-      color: var(--ink);
+    .feedback-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 14px;
+      font-weight: 580;
+      color: #1c1917;
+      text-decoration: none;
+    }
+
+    .feedback-link:hover {
+      color: #57534e;
+    }
+
+    .feedback-link svg {
+      width: 14px;
+      height: 14px;
       stroke: currentColor;
       fill: none;
       stroke-width: 2;
@@ -354,159 +652,98 @@
       stroke-linejoin: round;
     }
 
-    .feature h3 {
-      font-size: 15px;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-      margin-bottom: 6px;
-    }
-
-    .feature p {
-      font-size: 13px;
-      color: var(--muted);
-      line-height: 1.5;
-    }
-
-    /* ── How it works ── */
-    .steps {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 16px;
-      margin-top: 40px;
-    }
-
-    @media (max-width: 640px) {
-      .steps { grid-template-columns: 1fr; }
-    }
-
-    .step {
+    /* ── Bottom CTA ── */
+    .bottom-cta {
+      padding: 80px 0;
+      border-top: 1px solid rgba(28,25,23,0.06);
       text-align: center;
-      padding: 24px 16px;
     }
 
-    .step-number {
-      width: 36px;
-      height: 36px;
-      border-radius: 10px;
-      background: var(--accent-soft);
-      display: inline-grid;
-      place-items: center;
-      font-size: 15px;
-      font-weight: 800;
-      margin-bottom: 14px;
-    }
-
-    .step h3 {
-      font-size: 15px;
+    .bottom-cta h2 {
+      font-size: clamp(26px, 3.8vw, 36px);
       font-weight: 700;
-      letter-spacing: -0.02em;
-      margin-bottom: 6px;
-    }
-
-    .step p {
-      font-size: 13px;
-      color: var(--muted);
-      line-height: 1.5;
-    }
-
-    /* ── Section headers ── */
-    .section-header {
-      text-align: center;
-      margin-bottom: 40px;
-    }
-
-    .section-header h2 {
-      font-size: clamp(26px, 4vw, 34px);
-      font-weight: 800;
       letter-spacing: -0.03em;
-      margin-bottom: 8px;
+      line-height: 1.15;
+      max-width: 500px;
+      margin: 0 auto 8px;
     }
 
-    .section-header p {
+    .bottom-cta p {
       font-size: 15px;
-      color: var(--muted);
-      max-width: 460px;
-      margin: 0 auto;
-      line-height: 1.5;
-    }
-
-    /* ── Privacy ── */
-    .privacy-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 12px;
-    }
-
-    .privacy-item {
-      display: flex;
-      align-items: flex-start;
-      gap: 12px;
-      padding: 20px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      box-shadow: var(--shadow);
-    }
-
-    .privacy-check {
-      width: 22px;
-      height: 22px;
-      border-radius: 7px;
-      background: var(--success-bg);
-      display: grid;
-      place-items: center;
-      flex-shrink: 0;
-      margin-top: 1px;
-    }
-
-    .privacy-check svg {
-      width: 12px;
-      height: 12px;
-      color: var(--success);
-    }
-
-    .privacy-item h4 {
-      font-size: 13px;
-      font-weight: 700;
-      margin-bottom: 3px;
-    }
-
-    .privacy-item p {
-      font-size: 12px;
-      color: var(--muted);
-      line-height: 1.45;
-    }
-
-    /* ── CTA ── */
-    .cta {
-      text-align: center;
-      padding: 80px 0 60px;
-    }
-
-    .cta h2 {
-      font-size: clamp(26px, 4vw, 36px);
-      font-weight: 800;
-      letter-spacing: -0.03em;
-      margin-bottom: 12px;
-    }
-
-    .cta p {
-      font-size: 15px;
-      color: var(--muted);
-      margin-bottom: 28px;
-      max-width: 400px;
-      margin-left: auto;
-      margin-right: auto;
-      line-height: 1.5;
+      color: #78716c;
+      font-weight: 400;
+      margin-bottom: 24px;
     }
 
     /* ── Footer ── */
     footer {
-      border-top: 1px solid var(--border);
-      padding: 28px 0;
+      border-top: 1px solid rgba(28,25,23,0.08);
+      padding: 48px 0 36px;
+      background: #f5f4f2;
     }
 
-    .footer-inner {
+    .footer-grid {
+      display: grid;
+      grid-template-columns: 1.5fr 1fr 1fr 1fr;
+      gap: 40px;
+    }
+
+    @media (max-width: 640px) {
+      .footer-grid {
+        grid-template-columns: 1fr 1fr;
+        gap: 32px;
+      }
+    }
+
+    .footer-brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin-bottom: 10px;
+    }
+
+    .footer-brand svg {
+      width: 24px;
+      height: 24px;
+    }
+
+    .footer-brand span {
+      font-size: 14px;
+      font-weight: 620;
+      letter-spacing: -0.02em;
+    }
+
+    .footer-tagline {
+      font-size: 13px;
+      color: #a8a29e;
+      font-weight: 400;
+      line-height: 1.5;
+    }
+
+    .footer-col h4 {
+      font-size: 12px;
+      font-weight: 650;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: #a8a29e;
+      margin-bottom: 14px;
+    }
+
+    .footer-col a {
+      display: block;
+      font-size: 14px;
+      font-weight: 450;
+      color: #57534e;
+      text-decoration: none;
+      padding: 4px 0;
+    }
+
+    .footer-col a:hover { color: #1c1917; }
+
+    .footer-bottom {
+      margin-top: 40px;
+      padding-top: 20px;
+      border-top: 1px solid rgba(28,25,23,0.06);
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -516,285 +753,336 @@
 
     .footer-copy {
       font-size: 12px;
-      color: var(--muted);
+      color: #a8a29e;
+      font-weight: 400;
     }
 
-    .footer-links {
+    .footer-legal {
       display: flex;
       gap: 20px;
     }
 
-    .footer-links a {
+    .footer-legal a {
       font-size: 12px;
-      color: var(--muted);
+      color: #a8a29e;
       text-decoration: none;
-      transition: color 0.15s;
+      font-weight: 450;
     }
 
-    .footer-links a:hover { color: var(--ink); }
-
-    /* ── Animation ── */
-    .fade-in {
-      opacity: 0;
-      transform: translateY(16px);
-      transition: opacity 0.5s ease, transform 0.5s ease;
-    }
-
-    .fade-in.visible {
-      opacity: 1;
-      transform: translateY(0);
-    }
-
-    /* ── Typing animation for demo ── */
-    @keyframes fill-box {
-      0% { border-color: var(--border); background: transparent; color: transparent; }
-      100% { border-color: var(--success); background: var(--success-bg); color: var(--success); }
-    }
-
-    .demo-box.filled:nth-child(1) { animation: fill-box 0.3s ease 0.8s both; }
-    .demo-box.filled:nth-child(2) { animation: fill-box 0.3s ease 1.0s both; }
-    .demo-box.filled:nth-child(3) { animation: fill-box 0.3s ease 1.2s both; }
-    .demo-box.filled:nth-child(4) { animation: fill-box 0.3s ease 1.4s both; }
-    .demo-box.filled:nth-child(5) { animation: fill-box 0.3s ease 1.6s both; }
-    .demo-box.filled:nth-child(6) { animation: fill-box 0.3s ease 1.8s both; }
-
-    @keyframes toast-in {
-      0% { opacity: 0; transform: translateY(6px); }
-      100% { opacity: 1; transform: translateY(0); }
-    }
-
-    .demo-toast { animation: toast-in 0.3s ease 2.2s both; }
+    .footer-legal a:hover { color: #1c1917; }
   </style>
 </head>
 <body>
 
-  <!-- Nav -->
   <nav>
     <div class="nav-inner">
-      <a href="#" class="nav-brand">
-        <img src="../icons/icon48.png" alt="OTP Filler" class="nav-logo">
-        <span class="nav-name">OTP Filler</span>
-      </a>
-      <div class="nav-links">
-        <a href="#features">Features</a>
-        <a href="#how-it-works">How it works</a>
-        <a href="#privacy">Privacy</a>
-        <a href="#install" class="btn btn-primary btn-sm">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 12l4 4 4-4M12 8v8"/></svg>
-          Install
-        </a>
+      <div class="nav-left">
+        <!-- Inline logo: rounded square with checkmark -->
+        <svg class="nav-logo" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <rect width="28" height="28" rx="7" fill="#1c1917"/>
+          <path d="M8.5 14.5l3.5 3.5 7.5-8" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        </svg>
+        <span>AutoVerify</span>
+      </div>
+      <div class="nav-right">
+        <a href="#features" class="nav-link">Features</a>
+        <a href="#how" class="nav-link">How it works</a>
+        <a href="#install" class="nav-cta">Install</a>
       </div>
     </div>
   </nav>
 
-  <!-- Hero -->
-  <section class="hero">
-    <div class="container">
-      <div class="hero-badge">
-        <span class="hero-badge-dot"></span>
-        Chrome Extension
-      </div>
-      <h1>Verification codes,<br>filled instantly.</h1>
-      <p>OTP Filler watches your inbox for verification codes and fills them automatically. No tab switching. No copy-paste. Zero clicks.</p>
-      <div class="hero-actions">
-        <a href="#install" class="btn btn-primary">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 12l4 4 4-4M12 8v8"/></svg>
-          Add to Chrome
-        </a>
-        <a href="#how-it-works" class="btn btn-outline">See how it works</a>
+  <div class="w">
+
+    <!-- ── Hero ── -->
+    <div class="hero">
+      <div class="hero-text">
+        <h1>Verification codes, filled <span class="subtle">before you switch tabs.</span></h1>
+        <p>Browser extension that watches your Gmail and Outlook inbox for OTP codes and verification links, then fills them automatically. Split boxes, single fields, magic links. Zero clicks.</p>
+        <div class="hero-actions">
+          <a href="#install" class="btn-primary">Install AutoVerify</a>
+          <span class="hero-meta">Free · 340 KB · Read-only inbox access</span>
+        </div>
+        <div class="browser-badges">
+          <div class="browser-badge" title="Chrome">
+            <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="12" cy="12" r="10" stroke="#1c1917" stroke-width="1.2" fill="none"/>
+              <circle cx="12" cy="12" r="4" stroke="#1c1917" stroke-width="1.2" fill="none"/>
+              <line x1="12" y1="2" x2="12" y2="8" stroke="#1c1917" stroke-width="1.2"/>
+              <line x1="3.5" y1="17" x2="8.5" y2="14" stroke="#1c1917" stroke-width="1.2"/>
+              <line x1="20.5" y1="17" x2="15.5" y2="14" stroke="#1c1917" stroke-width="1.2"/>
+            </svg>
+          </div>
+          <div class="browser-badge" title="Firefox">
+            <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="12" cy="12" r="9" stroke="#1c1917" stroke-width="1.2" fill="none"/>
+              <path d="M16 8c-1-2-3-2.5-4.5-2.5S8 6.5 7.5 8c-.5 1.5 0 3.5 1 4.5s3.5 2 5 1.5c1.5-.5 3-2 3-4S17 10 16 8z" stroke="#1c1917" stroke-width="1.2" fill="none"/>
+            </svg>
+          </div>
+          <div class="browser-badge coming" title="Safari — coming soon">
+            <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="12" cy="12" r="9" stroke="#1c1917" stroke-width="1.2" fill="none"/>
+              <polygon points="16,8 10,10 8,16 14,14" stroke="#1c1917" stroke-width="1.2" fill="none"/>
+            </svg>
+          </div>
+          <div class="browser-badge coming" title="Edge — coming soon">
+            <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M3 12c0-5 4-9 9-9s9 4 9 9" stroke="#1c1917" stroke-width="1.2" fill="none"/>
+              <path d="M21 12c0 3-2 6-5.5 6-3 0-5.5-2-5.5-4.5s2-4.5 5-4.5c1.5 0 3 .5 4 1.5" stroke="#1c1917" stroke-width="1.2" fill="none"/>
+            </svg>
+          </div>
+        </div>
       </div>
 
-      <!-- Demo mockup -->
-      <div class="demo-wrap fade-in">
-        <div class="demo-card">
-          <div class="demo-site-label">acme.com</div>
-          <div class="demo-heading">Enter your verification code</div>
-          <div class="demo-subtext">We sent a 6-digit code to your email.</div>
-          <div class="demo-boxes">
-            <div class="demo-box filled">7</div>
-            <div class="demo-box filled">4</div>
-            <div class="demo-box filled">8</div>
-            <div class="demo-box filled">2</div>
-            <div class="demo-box filled">9</div>
-            <div class="demo-box filled">1</div>
-          </div>
-          <div class="demo-toast">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
-            Filled code from Acme
+      <div class="hero-product">
+        <div class="mock-phone">
+          <div class="mock-inner">
+            <div class="mock-topbar">
+              <span class="mock-brand">AutoVerify</span>
+              <div class="mock-badge-active">
+                <svg viewBox="0 0 24 24"><path d="M12 3.2v7.2"/><path d="M7.56 5.9a7.25 7.25 0 1 0 8.88 0"/></svg>
+              </div>
+            </div>
+
+            <div class="mock-panel">
+              <div class="mock-panel-header">
+                <span class="mock-panel-title">Connected</span>
+                <span class="mock-panel-meta">1 / 5</span>
+              </div>
+              <div class="mock-account">
+                <div class="mock-dot"></div>
+                <span class="mock-email">tejdeep@gmail.com</span>
+              </div>
+            </div>
+
+            <div class="mock-panel">
+              <div class="mock-panel-header">
+                <span class="mock-panel-title">Latest Fill</span>
+                <span class="mock-panel-meta">just now</span>
+              </div>
+              <div class="mock-fill-row">
+                <span class="mock-code">nk***</span>
+              </div>
+              <div class="mock-source">Notion Team · tejdeep@gmail.com</div>
+
+              <div class="mock-divider" style="margin: 10px 0 8px"></div>
+
+              <div class="mock-panel-title" style="margin-bottom: 6px">Analytics</div>
+              <div class="mock-stats">
+                <div class="mock-stat">
+                  <div class="mock-stat-val">51</div>
+                  <div class="mock-stat-label">Autofills</div>
+                </div>
+                <div class="mock-stat">
+                  <div class="mock-stat-val">102</div>
+                  <div class="mock-stat-label">Tabs skipped</div>
+                </div>
+                <div class="mock-stat">
+                  <div class="mock-stat-val">19m</div>
+                  <div class="mock-stat-label">Time saved</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="mock-buttons">
+              <div class="mock-btn mock-btn-dark">Link Gmail</div>
+              <div class="mock-btn mock-btn-light">Link Microsoft</div>
+            </div>
           </div>
         </div>
       </div>
     </div>
-  </section>
+  </div>
 
-  <!-- Features -->
-  <section id="features">
-    <div class="container">
-      <div class="section-header fade-in">
-        <h2>Everything happens automatically</h2>
-        <p>Install it, connect an inbox, and forget about it. OTP Filler handles the rest.</p>
-      </div>
-      <div class="features">
-        <div class="feature fade-in">
-          <div class="feature-icon">
-            <svg viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-          </div>
-          <h3>Zero-click autofill</h3>
-          <p>Detects OTP fields on any site, fetches the code from your inbox, and fills it. You don't do anything.</p>
+  <!-- ── How it works ── -->
+  <div class="w">
+    <div class="section" id="how">
+      <div class="section-label">How it works</div>
+      <div class="how-grid">
+        <div class="how-item">
+          <div class="how-num">1</div>
+          <h3>Connect your inbox</h3>
+          <p>Link your Gmail or Microsoft account from the extension popup. Read-only access only, we can never send, delete, or modify your emails.</p>
         </div>
-        <div class="feature fade-in">
-          <div class="feature-icon">
-            <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><polyline points="3 7 12 13 21 7"/></svg>
-          </div>
+        <div class="how-item">
+          <div class="how-num">2</div>
+          <h3>Land on a verification page</h3>
+          <p>AutoVerify detects code inputs automatically by analyzing autocomplete attributes, nearby labels, input patterns, and page context.</p>
+        </div>
+        <div class="how-item">
+          <div class="how-num">3</div>
+          <h3>Code arrives, gets filled</h3>
+          <p>We poll your recent emails, match by sender and site, extract the code or verification link, and fill it. Done before you can switch tabs.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Features ── -->
+  <div class="w">
+    <div class="section" id="features">
+      <div class="section-label">Features</div>
+      <div class="features-grid">
+        <div class="feature">
           <h3>Gmail + Outlook</h3>
-          <p>Connect up to 5 Google and Microsoft accounts. Personal, work, .edu&mdash;all supported.</p>
+          <p>Connect up to 5 accounts. Personal, work, .edu. Authenticates through Google and Microsoft OAuth.</p>
         </div>
-        <div class="feature fade-in">
-          <div class="feature-icon">
-            <svg viewBox="0 0 24 24"><rect x="2" y="7" width="4" height="10" rx="1"/><rect x="10" y="7" width="4" height="10" rx="1"/><rect x="18" y="7" width="4" height="10" rx="1"/></svg>
-          </div>
-          <h3>Segmented inputs</h3>
-          <p>Works with split OTP boxes (6 separate inputs), single fields, paste-to-fill, and everything in between.</p>
+        <div class="feature">
+          <h3>Segmented code inputs</h3>
+          <p>Six separate boxes, one digit each. Uses synthetic clipboard paste with per-box framework-aware value setting.</p>
         </div>
-        <div class="feature fade-in">
-          <div class="feature-icon">
-            <svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-          </div>
-          <h3>Magic links</h3>
-          <p>Detects "check your email" pages and finds verification links. One tap to open.</p>
+        <div class="feature">
+          <span class="feature-tag tag-new">New</span>
+          <h3>Verification links</h3>
+          <p>Detects magic link and "check your email" pages. Finds the verification URL in the email and surfaces a one-tap open button.</p>
         </div>
-        <div class="feature fade-in">
-          <div class="feature-icon">
-            <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-          </div>
-          <h3>Smart matching</h3>
-          <p>Scores emails by sender, subject, recency, and site match. Picks the right code even with a busy inbox.</p>
+        <div class="feature">
+          <h3>Smart email matching</h3>
+          <p>Scores emails by sender domain, subject keywords, recency, and site token overlap. Picks the right code even in a busy inbox.</p>
         </div>
-        <div class="feature fade-in">
-          <div class="feature-icon">
-            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
-          </div>
-          <h3>Event-driven</h3>
-          <p>Only wakes when a verification screen appears. No background polling. No battery drain.</p>
+        <div class="feature">
+          <h3>Framework-aware filling</h3>
+          <p>Resets React's internal value trackers, uses native input setters, dispatches synthetic events. Works with React, Vue, Angular, and Knockout.</p>
+        </div>
+        <div class="feature">
+          <h3>Event-driven, not polling</h3>
+          <p>Only activates when a verification field appears on the page. No background polling, no battery drain, no idle network requests.</p>
         </div>
       </div>
     </div>
-  </section>
+  </div>
 
-  <!-- How it works -->
-  <section id="how-it-works" style="border-top: 1px solid var(--border);">
-    <div class="container">
-      <div class="section-header fade-in">
-        <h2>Three steps. Then never again.</h2>
-      </div>
-      <div class="steps">
-        <div class="step fade-in">
-          <div class="step-number">1</div>
-          <h3>Install</h3>
-          <p>Add OTP Filler from the Chrome Web Store. Takes 5 seconds.</p>
+  <!-- ── Coming soon ── -->
+  <div class="w">
+    <div class="section">
+      <div class="section-label">Coming soon</div>
+      <div class="coming-grid">
+        <div class="coming-item">
+          <span class="coming-tag">Planned</span>
+          <h3>SMS verification codes</h3>
+          <p>Read OTP codes from your phone's text messages. Android and iOS companion support.</p>
         </div>
-        <div class="step fade-in">
-          <div class="step-number">2</div>
-          <h3>Connect inbox</h3>
-          <p>Link your Gmail or Microsoft account. Read-only access&mdash;we only look for verification emails.</p>
+        <div class="coming-item">
+          <span class="coming-tag">Planned</span>
+          <h3>Firefox, Safari, Edge</h3>
+          <p>Bring the same zero-click autofill experience to every major browser.</p>
         </div>
-        <div class="step fade-in">
-          <div class="step-number">3</div>
-          <h3>Forget about it</h3>
-          <p>Next time a site asks for a code, OTP Filler finds it and fills it before you reach for your inbox.</p>
+        <div class="coming-item">
+          <span class="coming-tag">Planned</span>
+          <h3>Auto-click verify</h3>
+          <p>After filling the code, automatically click the submit or verify button to complete the flow entirely hands-free.</p>
         </div>
       </div>
     </div>
-  </section>
+  </div>
 
-  <!-- Privacy -->
-  <section id="privacy" style="border-top: 1px solid var(--border);">
-    <div class="container">
-      <div class="section-header fade-in">
-        <h2>Privacy-first design</h2>
-        <p>Your email stays yours. We built this with the minimum permissions needed.</p>
-      </div>
+  <!-- ── Privacy ── -->
+  <div class="w">
+    <div class="section">
+      <div class="section-label">Privacy first</div>
       <div class="privacy-grid">
-        <div class="privacy-item fade-in">
-          <div class="privacy-check">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
-          </div>
-          <div>
-            <h4>No server</h4>
-            <p>Everything runs locally in your browser. No data leaves your machine.</p>
-          </div>
+        <div class="priv-item">
+          <strong>No server</strong>
+          <span>Everything runs locally in the browser. No email content ever leaves your machine.</span>
         </div>
-        <div class="privacy-item fade-in">
-          <div class="privacy-check">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
-          </div>
-          <div>
-            <h4>Read-only access</h4>
-            <p>Only requests gmail.readonly. Cannot send, delete, or modify your email.</p>
-          </div>
+        <div class="priv-item">
+          <strong>Read-only access</strong>
+          <span>Uses gmail.readonly and Mail.Read scopes. Cannot send, delete, or modify any of your emails.</span>
         </div>
-        <div class="privacy-item fade-in">
-          <div class="privacy-check">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
-          </div>
-          <div>
-            <h4>No analytics</h4>
-            <p>No tracking, no telemetry, no third-party scripts. Zero data collection.</p>
-          </div>
+        <div class="priv-item">
+          <strong>Zero analytics</strong>
+          <span>No tracking, no telemetry, no third-party scripts. Nothing phones home. Ever.</span>
         </div>
-        <div class="privacy-item fade-in">
-          <div class="privacy-check">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
-          </div>
-          <div>
-            <h4>Open source</h4>
-            <p>Every line of code is auditable. See exactly what runs in your browser.</p>
-          </div>
+        <div class="priv-item">
+          <strong>Session-only tokens</strong>
+          <span>OAuth tokens are stored in session storage and cleared automatically when the browser closes.</span>
         </div>
       </div>
     </div>
-  </section>
+  </div>
 
-  <!-- CTA -->
-  <section id="install" class="cta" style="border-top: 1px solid var(--border);">
-    <div class="container fade-in">
-      <h2>Stop switching tabs<br>for verification codes.</h2>
-      <p>Free. Open source. Works with every site that asks for a code.</p>
-      <div class="hero-actions">
-        <a href="#" class="btn btn-primary" style="padding:14px 28px; font-size:15px; border-radius:14px;">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8 12l4 4 4-4M12 8v8"/></svg>
-          Add to Chrome &mdash; it's free
-        </a>
+  <!-- ── Feedback ── -->
+  <div class="w">
+    <div class="feedback-section" id="feedback">
+      <div class="section-label">Feedback</div>
+      <div class="feedback-inner">
+        <div class="feedback-card">
+          <h3>Report a bug</h3>
+          <p>Found a site where AutoVerify doesn't work, or a code that didn't fill? Let us know and we'll fix it.</p>
+          <a href="https://github.com/tejdeeppathipati/autoverify/issues" class="feedback-link" target="_blank">
+            Open an issue
+            <svg viewBox="0 0 24 24"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
+          </a>
+        </div>
+        <div class="feedback-card">
+          <h3>Suggest a feature</h3>
+          <p>Have an idea for something AutoVerify should do? We're building in public and want to hear from you.</p>
+          <a href="mailto:tejdeep@example.com?subject=AutoVerify%20Feature%20Request" class="feedback-link">
+            Send feedback
+            <svg viewBox="0 0 24 24"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
+          </a>
+        </div>
       </div>
     </div>
-  </section>
+  </div>
 
-  <!-- Footer -->
+  <!-- ── Bottom CTA ── -->
+  <div class="w">
+    <div class="bottom-cta" id="install">
+      <h2>Stop switching tabs to copy verification codes.</h2>
+      <p>Install once, connect your inbox, forget about it.</p>
+      <a href="#" class="btn-primary">Install AutoVerify — free</a>
+    </div>
+  </div>
+
+  <!-- ── Footer ── -->
   <footer>
-    <div class="container">
-      <div class="footer-inner">
-        <div class="footer-copy">OTP Filler &middot; Built by Tejdeep Pathipati</div>
-        <div class="footer-links">
+    <div class="w">
+      <div class="footer-grid">
+        <div>
+          <div class="footer-brand">
+            <svg width="24" height="24" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <rect width="28" height="28" rx="7" fill="#1c1917"/>
+              <path d="M8.5 14.5l3.5 3.5 7.5-8" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+            </svg>
+            <span>AutoVerify</span>
+          </div>
+          <p class="footer-tagline">Zero-click email verification code autofill. Available on Chrome, with Firefox, Safari, and Edge coming soon. Built by Tejdeep Pathipati.</p>
+        </div>
+
+        <div class="footer-col">
+          <h4>Product</h4>
+          <a href="#features">Features</a>
+          <a href="#how">How it works</a>
+          <a href="#install">Install</a>
+          <a href="#feedback">Feedback</a>
+        </div>
+
+        <div class="footer-col">
+          <h4>Resources</h4>
           <a href="privacy.html">Privacy Policy</a>
-          <a href="https://github.com/tejdeeppathipati/otp-filler" target="_blank" rel="noopener">GitHub</a>
+          <a href="mailto:tejdeep@example.com">Contact</a>
+          <a href="https://github.com/tejdeeppathipati/autoverify/issues" target="_blank">Report a bug</a>
+        </div>
+
+        <div class="footer-col">
+          <h4>Browsers</h4>
+          <a href="#">Chrome</a>
+          <a href="#" style="color:#a8a29e">Firefox (soon)</a>
+          <a href="#" style="color:#a8a29e">Safari (soon)</a>
+          <a href="#" style="color:#a8a29e">Edge (soon)</a>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span class="footer-copy">&copy; 2025 AutoVerify. All rights reserved.</span>
+        <div class="footer-legal">
+          <a href="privacy.html">Privacy Policy</a>
           <a href="mailto:tejdeep@example.com">Contact</a>
         </div>
       </div>
     </div>
   </footer>
 
-  <script>
-    // Intersection observer for fade-in animations
-    const observer = new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        if (entry.isIntersecting) {
-          entry.target.classList.add('visible');
-          observer.unobserve(entry.target);
-        }
-      }
-    }, { threshold: 0.15 });
-
-    document.querySelectorAll('.fade-in').forEach(el => observer.observe(el));
-  </script>
 </body>
 </html>

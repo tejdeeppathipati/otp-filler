@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- Dark rounded background -->
+  <rect x="0" y="0" width="16" height="16" rx="3" ry="3" fill="#1c1917"/>
+  <!-- Three code digit placeholders -->
+  <rect x="3" y="3" width="2.5" height="3" rx="0.5" fill="#fff" opacity="0.4"/>
+  <rect x="6.75" y="3" width="2.5" height="3" rx="0.5" fill="#fff" opacity="0.4"/>
+  <rect x="10.5" y="3" width="2.5" height="3" rx="0.5" fill="#fff" opacity="0.4"/>
+  <!-- Verification checkmark -->
+  <polyline points="4,10 6.5,12.5 12,7.5" fill="none" stroke="#1f7a4d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

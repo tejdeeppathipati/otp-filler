@@ -105,6 +105,8 @@ const AUTH_CANCEL_SUPPRESSION_MS = 10 * 60 * 1000;
 const MAX_CONNECTED_ACCOUNTS = 5;
 const PROVIDER_GOOGLE = 'google';
 const PROVIDER_MICROSOFT = 'microsoft';
+const AUTO_OPEN_LINK_MIN_TOTAL_SCORE = 165;
+const AUTO_OPEN_LINK_MIN_SITE_SCORE = 35;
 
 // ============================================================
 // STATE
@@ -687,6 +689,24 @@ function getSiteTokens(pageContext = {}) {
     }
   }
 
+  for (const token of pageContext.pageBrandTokens || []) {
+    const normalized = token.trim().toLowerCase();
+    if (normalized.length >= 4 && !SITE_TOKEN_STOPWORDS.has(normalized) && !/^\d+$/.test(normalized)) {
+      tokens.add(normalized);
+    }
+  }
+
+  try {
+    const url = new URL(pageContext.url || '');
+    for (const token of `${url.pathname} ${url.search}`.toLowerCase().match(/[a-z0-9]+/g) || []) {
+      if (token.length >= 4 && !SITE_TOKEN_STOPWORDS.has(token) && !/^\d+$/.test(token)) {
+        tokens.add(token);
+      }
+    }
+  } catch {
+    // Ignore malformed page URLs.
+  }
+
   return [...tokens];
 }
 
@@ -1111,6 +1131,12 @@ function buildMessageCandidate(message, pageContext, account) {
   };
 }
 
+function shouldAutoOpenVerificationLink(candidate) {
+  if (!candidate?.verificationLink) return false;
+  return candidate.totalScore >= AUTO_OPEN_LINK_MIN_TOTAL_SCORE
+    && candidate.siteScore >= AUTO_OPEN_LINK_MIN_SITE_SCORE;
+}
+
 function getPublicAccounts(accounts) {
   return accounts.map(account => ({
     provider: account.provider || PROVIDER_GOOGLE,
@@ -1347,11 +1373,13 @@ async function pollLoop(tabId, retryCount) {
     if (bestCandidate) {
       // Verification link candidate (no code, but has a link)
       if (!bestCandidate.code && bestCandidate.verificationLink) {
+        const autoOpen = shouldAutoOpenVerificationLink(bestCandidate);
         chrome.tabs.sendMessage(tabId, {
           type: 'verification-link',
           url: bestCandidate.verificationLink,
           linkText: bestCandidate.verificationLinkText,
-          sender: bestCandidate.sender
+          sender: bestCandidate.sender,
+          autoOpen
         }).catch(() => {});
 
         const stats = await recordSuccessfulFill();
@@ -1563,6 +1591,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       });
     });
     return true; // async sendResponse
+  }
+
+  if (message.type === 'open-verification-link') {
+    const url = typeof message.url === 'string' ? message.url.trim() : '';
+    if (!/^https?:\/\//i.test(url)) {
+      sendResponse({ success: false });
+      return false;
+    }
+
+    chrome.tabs.create({ url, active: true }).then(() => {
+      sendResponse({ success: true });
+    }).catch(() => {
+      sendResponse({ success: false });
+    });
+    return true;
   }
 
   if (message.type === 'connect-gmail' || message.type === 'connect-google') {
