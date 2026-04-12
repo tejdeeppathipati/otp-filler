@@ -14,6 +14,7 @@
   const OBSERVER_TIMEOUT_MS = 60000; // 60s — SPAs can show OTP fields much later
   const TOAST_DURATION_MS = 3000;
   const HIGH_CONFIDENCE_FIELD_SCORE = 60;
+  const RETRY_SIGNAL_COOLDOWN_MS = 5000;
   const OTP_NEARBY_PATTERNS = [
     /verification/i,
     /verify/i,
@@ -39,6 +40,30 @@
     /confirm your identity/i,
     /pin code/i
   ];
+  // Patterns that indicate "check your email for a link" pages (no input field)
+  const MAGIC_LINK_PAGE_PATTERNS = [
+    /check your email/i,
+    /check your inbox/i,
+    /we(?:'ve)?\s+(?:just\s+)?(?:sent|emailed)\s+(?:you\s+)?a?\s*(?:magic\s+)?link/i,
+    /click the link\s+(?:in|we)/i,
+    /click the (?:verification|confirmation) link/i,
+    /open the link/i,
+    /verify.{0,30}(?:link|email)/i,
+    /confirmation link/i,
+    /magic link/i,
+    /(?:sign|log)\s*in\s+link/i,
+    /we sent (?:a |an )?(?:email|link)/i,
+    /(?:verification|confirmation|login|sign.?in) (?:email|link) (?:has been |was )?sent/i,
+    /email.{0,20}on its way/i
+  ];
+  const OTP_ERROR_PATTERNS = [
+    /\b(?:invalid|incorrect|wrong)\s+(?:verification\s+)?code\b/i,
+    /\bcode\b.*\b(?:invalid|incorrect|wrong|expired|does not match|did not match)\b/i,
+    /\b(?:verification|sign in|login)\s+(?:failed|unsuccessful)\b/i,
+    /\b(?:please|try)\s+again\b/i,
+    /\b(?:sign in|login)\s+again\b/i,
+    /\bexpired\b/i
+  ];
   const PAGE_TOKEN_STOPWORDS = new Set([
     'www', 'app', 'apps', 'auth', 'login', 'signin', 'sign', 'account',
     'accounts', 'dashboard', 'home', 'www2', 'web', 'mail', 'beta',
@@ -50,11 +75,17 @@
   // STATE
   // ============================================================
   let otpField = null;
+  let magicLinkPage = false; // true when page looks like "check your email for a link"
   let port = null;
   let observer = null;
   let observerTimer = null;
   let fieldScore = 0;
   let runtimeInvalidated = false;
+  let activeToast = null;
+  let activeTooltip = null;
+  let feedbackTimer = null;
+  let pendingManualRecovery = null;
+  let lastRetrySignalAt = 0;
 
   function isRecoverableRuntimeError(error) {
     const message = error?.message || '';
@@ -90,6 +121,32 @@
       }
       return Promise.resolve(null);
     }
+  }
+
+  function clearFeedback() {
+    if (feedbackTimer) {
+      clearTimeout(feedbackTimer);
+      feedbackTimer = null;
+    }
+
+    if (activeToast) {
+      activeToast.remove();
+      activeToast = null;
+    }
+
+    if (activeTooltip) {
+      activeTooltip.remove();
+      activeTooltip = null;
+    }
+  }
+
+  function clearManualRecovery() {
+    if (!pendingManualRecovery) return;
+
+    if (pendingManualRecovery.cleanup) {
+      pendingManualRecovery.cleanup();
+    }
+    pendingManualRecovery = null;
   }
 
   // ============================================================
@@ -442,6 +499,264 @@
     }
   }
 
+  function isVisibleAction(element) {
+    if (!element || !document.contains(element)) return false;
+    if (element.disabled) return false;
+
+    const style = window.getComputedStyle(element);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+
+    const rect = element.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+
+  function getActionText(element) {
+    const value = element.value || '';
+    const text = element.innerText || element.textContent || '';
+    const aria = element.getAttribute('aria-label') || '';
+    const title = element.getAttribute('title') || '';
+    return `${value} ${text} ${aria} ${title}`.trim().toLowerCase();
+  }
+
+  function scoreVerificationAction(element, anchorInput) {
+    const text = getActionText(element);
+    if (!text) return -1;
+    if (/\b(resend|send new code|new code|back|cancel|close|help)\b/.test(text)) return -1;
+
+    let score = 0;
+    if (/\b(verify|continue|submit|next|confirm|sign in|log in|login|complete|finish)\b/.test(text)) score += 100;
+    if (element.type === 'submit') score += 40;
+    if (element.form && anchorInput.form && element.form === anchorInput.form) score += 20;
+    if (anchorInput.form && anchorInput.form.contains(element)) score += 20;
+
+    const elementRect = element.getBoundingClientRect();
+    const inputRect = anchorInput.getBoundingClientRect();
+    const verticalDistance = Math.abs(elementRect.top - inputRect.bottom);
+    const horizontalDistance = Math.abs(elementRect.left - inputRect.left);
+    score -= Math.min(60, Math.round(verticalDistance / 12));
+    score -= Math.min(30, Math.round(horizontalDistance / 20));
+
+    return score;
+  }
+
+  function findVerificationAction(anchorInput) {
+    const candidateSelectors = [
+      'button',
+      'input[type="submit"]',
+      'input[type="button"]',
+      '[role="button"]'
+    ].join(',');
+
+    const sources = [];
+    if (anchorInput.form) sources.push(anchorInput.form);
+
+    let current = anchorInput.parentElement;
+    while (current && current !== document.body) {
+      sources.push(current);
+      current = current.parentElement;
+    }
+    sources.push(document.body);
+
+    const seen = new Set();
+    const ranked = [];
+
+    for (const source of sources) {
+      const candidates = source.matches?.(candidateSelectors)
+        ? [source]
+        : [...source.querySelectorAll(candidateSelectors)];
+
+      for (const candidate of candidates) {
+        if (seen.has(candidate) || !isVisibleAction(candidate)) continue;
+        seen.add(candidate);
+        const score = scoreVerificationAction(candidate, anchorInput);
+        if (score >= 70) {
+          ranked.push({ candidate, score });
+        }
+      }
+
+      if (ranked.length > 0) break;
+    }
+
+    ranked.sort((a, b) => b.score - a.score);
+    return ranked[0]?.candidate || null;
+  }
+
+  function maybeAutoSubmit(anchorInput) {
+    const action = findVerificationAction(anchorInput);
+    if (!action) return false;
+
+    setTimeout(() => {
+      if (isVisibleAction(action)) {
+        action.click();
+      }
+    }, 120);
+
+    return true;
+  }
+
+  function getCurrentOtpValue(input) {
+    if (!input || !document.contains(input)) return '';
+
+    const segmentedInputs = getSegmentedOtpInputs(input);
+    if (segmentedInputs && segmentedInputs.length > 1) {
+      return segmentedInputs.map(field => field.value || '').join('').trim();
+    }
+
+    return (input.value || '').trim();
+  }
+
+  function getRetrySignalRoot() {
+    if (!otpField || !document.contains(otpField)) return null;
+
+    if (otpField.form) return otpField.form;
+
+    let current = otpField.parentElement;
+    while (current && current !== document.body) {
+      const textLength = (current.innerText || current.textContent || '').trim().length;
+      if (textLength >= 20) {
+        return current;
+      }
+      current = current.parentElement;
+    }
+
+    return document.body;
+  }
+
+  function detectVerificationError() {
+    const root = getRetrySignalRoot();
+    if (!root) return false;
+
+    const text = normalizeRetryText(root.innerText || root.textContent || '');
+    if (!text) return false;
+
+    return OTP_ERROR_PATTERNS.some(pattern => pattern.test(text));
+  }
+
+  function normalizeRetryText(text) {
+    return text.replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+
+  function signalRetryIfNeeded() {
+    if (!otpField || !document.contains(otpField)) return;
+    if (Date.now() - lastRetrySignalAt < RETRY_SIGNAL_COOLDOWN_MS) return;
+    if (!detectVerificationError()) return;
+
+    const failedCode = getCurrentOtpValue(otpField);
+    if (!failedCode) return;
+
+    lastRetrySignalAt = Date.now();
+    safeSendMessage({
+      type: 'otp-retry',
+      failedCode,
+      pageContext: getPageContext()
+    });
+    showTooltip(otpField, 'Code rejected. Looking for a newer match…');
+  }
+
+  function watchForSingleInputRecovery(input, code) {
+    clearManualRecovery();
+
+    const handleResolvedPaste = () => {
+      if (!document.contains(input)) {
+        clearManualRecovery();
+        return;
+      }
+
+      if (input.value === code) {
+        clearManualRecovery();
+        maybeAutoSubmit(input);
+        showToast(input, 'Code entered. Continuing…');
+      }
+    };
+    const timer = setTimeout(() => {
+      clearManualRecovery();
+    }, 20000);
+
+    input.addEventListener('input', handleResolvedPaste);
+    input.addEventListener('change', handleResolvedPaste);
+    pendingManualRecovery = {
+      cleanup: () => {
+        input.removeEventListener('input', handleResolvedPaste);
+        input.removeEventListener('change', handleResolvedPaste);
+        clearTimeout(timer);
+      }
+    };
+  }
+
+  function watchForSegmentedRecovery(inputs, chars) {
+    clearManualRecovery();
+
+    const watchedInputs = [...inputs];
+    const handleResolvedPaste = async () => {
+      const freshInputs = await refindSegmentedInputs(watchedInputs.length, 2) || watchedInputs;
+      if (areSegmentedInputsFilled(freshInputs, chars)) {
+        clearManualRecovery();
+        maybeAutoSubmit(freshInputs[0]);
+        showToast(freshInputs[0], 'Code entered. Continuing…');
+      }
+    };
+    const timer = setTimeout(() => {
+      clearManualRecovery();
+    }, 20000);
+
+    watchedInputs.forEach((input) => {
+      input.addEventListener('input', handleResolvedPaste);
+      input.addEventListener('change', handleResolvedPaste);
+    });
+    pendingManualRecovery = {
+      cleanup: () => {
+        watchedInputs.forEach((input) => {
+          input.removeEventListener('input', handleResolvedPaste);
+          input.removeEventListener('change', handleResolvedPaste);
+        });
+        clearTimeout(timer);
+      }
+    };
+  }
+
+  function trySyntheticPasteIntoInput(input, code) {
+    input.focus();
+
+    try {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', code);
+
+      const pasteEvent = new ClipboardEvent('paste', {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: dt
+      });
+
+      input.dispatchEvent(pasteEvent);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function copyCodeForManualPaste(input, code) {
+    try {
+      await navigator.clipboard.writeText(code);
+      const pasted = trySyntheticPasteIntoInput(input, code);
+
+      if (pasted) {
+        await wait(80);
+        if (input.value === code) {
+          maybeAutoSubmit(input);
+          showToast(input, 'Code entered. Continuing…');
+          return true;
+        }
+      }
+
+      watchForSingleInputRecovery(input, code);
+      showTooltip(input, 'Could not fill automatically. Code copied. Paste it here.');
+      return false;
+    } catch {
+      showTooltip(input, `Could not fill automatically. Paste this code: ${code}`);
+      return false;
+    }
+  }
+
   // ============================================================
   // PORT MANAGEMENT (keepalive + reconnect)
   // ============================================================
@@ -452,13 +767,15 @@
       port = chrome.runtime.connect({ name: 'otp-keepalive' });
       port.onDisconnect.addListener(() => {
         port = null;
-        if (otpField && document.contains(otpField)) {
+        const shouldReconnect = (otpField && document.contains(otpField)) || magicLinkPage;
+        if (shouldReconnect) {
           setTimeout(() => {
             if (!port && !runtimeInvalidated) {
               connectPort();
               safeSendMessage({
                 type: 'otp-field-found',
                 timestamp: Date.now(),
+                isMagicLink: !otpField && magicLinkPage,
                 pageContext: getPageContext()
               });
             }
@@ -479,16 +796,29 @@
       fillCode(otpField, message.code, message.sender);
     }
 
-    if (message.type === 'otp-timeout' && otpField) {
-      showTooltip(otpField, 'No code found. Check your email manually.');
+    if (message.type === 'verification-link') {
+      handleVerificationLink(message.url, message.sender, message.linkText);
+    }
+
+    if (message.type === 'otp-timeout') {
+      if (otpField) {
+        showTooltip(otpField, 'No code found. Check your email manually.');
+      } else if (magicLinkPage) {
+        showLinkToast('No verification link found. Check your email manually.', null);
+      }
     }
 
     if (message.type === 'otp-error') {
+      const isLinkPage = magicLinkPage && !otpField;
       if (otpField) {
         const tooltip = message.error === 'auth_required'
           ? 'Connect a Google or Microsoft inbox from the extension popup to autofill this code.'
+          : message.error === 'disabled'
+            ? 'Verification autofill is turned off in the extension popup.'
           : 'Inbox connection failed. Click the extension icon to reconnect.';
         showTooltip(otpField, tooltip);
+      } else if (isLinkPage && message.error === 'auth_required') {
+        showLinkToast('Connect an inbox from the extension popup to auto-open verification links.', null);
       }
     }
   });
@@ -521,7 +851,9 @@
           const freshAfterPaste = await refindSegmentedInputs(segmentedInputs.length, 2) || segmentedInputs;
           if (areSegmentedInputsFilled(freshAfterPaste, chars)) {
             console.log('[OTP Filler] ✓ Synthetic paste succeeded!');
+            clearManualRecovery();
             showToast(freshAfterPaste[0], sender);
+            maybeAutoSubmit(freshAfterPaste[0]);
             return;
           }
         }
@@ -534,7 +866,9 @@
         const freshAfterFill = await refindSegmentedInputs(segmentedInputs.length, 2) || segmentedInputs;
         if (areSegmentedInputsFilled(freshAfterFill, chars)) {
           console.log('[OTP Filler] ✓ valueTracker fill succeeded!');
+          clearManualRecovery();
           showToast(freshAfterFill[0], sender);
+          maybeAutoSubmit(freshAfterFill[0]);
           return;
         }
 
@@ -542,7 +876,9 @@
         console.log('[OTP Filler] Programmatic fill failed, using clipboard fallback');
         const copied = await clipboardFallback(segmentedInputs, code, sender);
 
-        if (!copied) {
+        if (copied) {
+          watchForSegmentedRecovery(segmentedInputs, chars);
+        } else {
           showToast(segmentedInputs[0], `Your code: ${code}`);
         }
       })();
@@ -557,13 +893,181 @@
 
     input.focus();
     fillInputFrameworkAware(input, code);
-    showToast(input, sender);
+
+    // Some sites revert programmatic fills or ignore framework events.
+    // If the value does not stick, fall back to clipboard recovery.
+    setTimeout(() => {
+      if (!document.contains(input)) return;
+      if (input.value === code) {
+        clearManualRecovery();
+        showToast(input, sender);
+        maybeAutoSubmit(input);
+        return;
+      }
+
+      copyCodeForManualPaste(input, code).catch(() => {});
+    }, 80);
+  }
+
+  // ============================================================
+  // VERIFICATION LINK HANDLING
+  // ============================================================
+  function handleVerificationLink(url, sender, linkText) {
+    console.log('[OTP Filler] Verification link found from', sender, ':', url);
+    showLinkToast(`${sender} sent a verification link`, url);
+  }
+
+  function showLinkToast(message, url) {
+    // Remove any existing link toast
+    const existing = document.getElementById('__otp-filler-link-toast');
+    if (existing) existing.remove();
+
+    const container = document.createElement('div');
+    container.id = '__otp-filler-link-toast';
+    Object.assign(container.style, {
+      position: 'fixed',
+      zIndex: '2147483647',
+      bottom: '20px',
+      right: '20px',
+      maxWidth: '340px',
+      background: '#1a1a2e',
+      color: '#e0e0e0',
+      borderRadius: '12px',
+      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+      boxShadow: '0 8px 32px rgba(0,0,0,0.35)',
+      transition: 'opacity 0.3s ease, transform 0.3s ease',
+      opacity: '0',
+      transform: 'translateY(10px)',
+      overflow: 'hidden'
+    });
+
+    const inner = document.createElement('div');
+    Object.assign(inner.style, {
+      padding: '14px 16px'
+    });
+
+    const msgEl = document.createElement('div');
+    msgEl.textContent = message;
+    Object.assign(msgEl.style, {
+      fontSize: '13px',
+      lineHeight: '1.4',
+      marginBottom: url ? '10px' : '0'
+    });
+    inner.appendChild(msgEl);
+
+    if (url) {
+      const btnRow = document.createElement('div');
+      Object.assign(btnRow.style, {
+        display: 'flex',
+        gap: '8px'
+      });
+
+      const openBtn = document.createElement('button');
+      openBtn.textContent = 'Open link';
+      Object.assign(openBtn.style, {
+        flex: '1',
+        padding: '8px 14px',
+        border: 'none',
+        borderRadius: '8px',
+        background: '#7c5cff',
+        color: '#fff',
+        fontSize: '13px',
+        fontWeight: '600',
+        cursor: 'pointer',
+        fontFamily: 'inherit'
+      });
+      openBtn.addEventListener('click', () => {
+        window.open(url, '_blank');
+        container.style.opacity = '0';
+        container.style.transform = 'translateY(10px)';
+        setTimeout(() => container.remove(), 300);
+      });
+
+      const dismissBtn = document.createElement('button');
+      dismissBtn.textContent = 'Dismiss';
+      Object.assign(dismissBtn.style, {
+        padding: '8px 14px',
+        border: '1px solid rgba(255,255,255,0.15)',
+        borderRadius: '8px',
+        background: 'transparent',
+        color: '#aaa',
+        fontSize: '13px',
+        fontWeight: '500',
+        cursor: 'pointer',
+        fontFamily: 'inherit'
+      });
+      dismissBtn.addEventListener('click', () => {
+        container.style.opacity = '0';
+        container.style.transform = 'translateY(10px)';
+        setTimeout(() => container.remove(), 300);
+      });
+
+      btnRow.append(openBtn, dismissBtn);
+      inner.appendChild(btnRow);
+    }
+
+    container.appendChild(inner);
+    document.body.appendChild(container);
+
+    requestAnimationFrame(() => {
+      container.style.opacity = '1';
+      container.style.transform = 'translateY(0)';
+    });
+
+    // Auto-dismiss after 15s if it has a link, 5s if just a message
+    const dismissTime = url ? 15000 : 5000;
+    setTimeout(() => {
+      if (document.contains(container)) {
+        container.style.opacity = '0';
+        container.style.transform = 'translateY(10px)';
+        setTimeout(() => container.remove(), 300);
+      }
+    }, dismissTime);
+  }
+
+  // ============================================================
+  // MAGIC LINK PAGE DETECTION
+  // ============================================================
+  function scanForMagicLinkPage() {
+    // Don't scan if we already found an OTP field — codes take priority
+    if (otpField) return false;
+
+    // Get visible page text (limit to avoid perf issues)
+    const bodyText = (document.body?.innerText || '').substring(0, 3000);
+
+    for (const pattern of MAGIC_LINK_PAGE_PATTERNS) {
+      if (pattern.test(bodyText)) {
+        console.log('[OTP Filler] Magic link page detected:', pattern.source);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function onMagicLinkPageFound() {
+    if (magicLinkPage) return; // already detected
+    magicLinkPage = true;
+    console.log('[OTP Filler] Sending otp-field-found for magic link page');
+    connectPort();
+
+    safeSendMessage({
+      type: 'otp-field-found',
+      timestamp: Date.now(),
+      isMagicLink: true,
+      pageContext: getPageContext()
+    }).then(response => {
+      if (!response) return;
+      console.log('[OTP Filler] Background responded (magic link):', response);
+    }).catch(err => {
+      console.error('[OTP Filler] Failed to reach background (magic link):', err.message);
+    });
   }
 
   // ============================================================
   // TOAST NOTIFICATION
   // ============================================================
   function showToast(input, sender) {
+    clearFeedback();
     const toast = document.createElement('div');
     const message = (sender.includes('copied') || sender.includes('Your code'))
       ? sender
@@ -589,18 +1093,25 @@
     toast.style.left = `${rect.left}px`;
 
     document.body.appendChild(toast);
+    activeToast = toast;
 
     requestAnimationFrame(() => {
       toast.style.opacity = '1';
     });
 
-    setTimeout(() => {
+    feedbackTimer = setTimeout(() => {
       toast.style.opacity = '0';
-      setTimeout(() => toast.remove(), 300);
+      setTimeout(() => {
+        if (activeToast === toast) {
+          toast.remove();
+          activeToast = null;
+        }
+      }, 300);
     }, TOAST_DURATION_MS);
   }
 
   function showTooltip(input, message) {
+    clearFeedback();
     const tip = document.createElement('div');
     tip.textContent = message;
     Object.assign(tip.style, {
@@ -623,11 +1134,17 @@
     tip.style.left = `${rect.left}px`;
 
     document.body.appendChild(tip);
+    activeTooltip = tip;
     requestAnimationFrame(() => { tip.style.opacity = '1'; });
 
-    setTimeout(() => {
+    feedbackTimer = setTimeout(() => {
       tip.style.opacity = '0';
-      setTimeout(() => tip.remove(), 300);
+      setTimeout(() => {
+        if (activeTooltip === tip) {
+          tip.remove();
+          activeTooltip = null;
+        }
+      }, 300);
     }, 5000);
   }
 
@@ -642,7 +1159,10 @@
     observer = new MutationObserver(() => {
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
-        scanForField();
+        signalRetryIfNeeded();
+        if (!scanForField() && !magicLinkPage && scanForMagicLinkPage()) {
+          onMagicLinkPageFound();
+        }
       }, OBSERVER_DEBOUNCE_MS);
     });
 
@@ -666,6 +1186,8 @@
   }
 
   function disconnectFlow(notifyBackground = true) {
+    clearManualRecovery();
+    clearFeedback();
     if (notifyBackground) {
       safeSendMessage({ type: 'otp-disconnect' });
     }
@@ -680,7 +1202,9 @@
     }
 
     otpField = null;
+    magicLinkPage = false;
     fieldScore = 0;
+    lastRetrySignalAt = 0;
     stopObserver();
   }
 
@@ -758,7 +1282,12 @@
     console.log('[OTP Filler] content.js loaded on:', window.location.href);
 
     if (!scanForField()) {
-      console.log('[OTP Filler] No OTP field found yet, watching for changes...');
+      // No OTP input found — check if this is a "check your email for a link" page
+      if (scanForMagicLinkPage()) {
+        onMagicLinkPageFound();
+      } else {
+        console.log('[OTP Filler] No OTP field or magic link page found, watching for changes...');
+      }
       startObserver();
     }
 
@@ -768,9 +1297,13 @@
       if (location.href !== lastUrl) {
         lastUrl = location.href;
         console.log('[OTP Filler] SPA navigation detected:', lastUrl);
+        magicLinkPage = false;
         disconnectFlow(true);
         setTimeout(() => {
           if (!scanForField()) {
+            if (scanForMagicLinkPage()) {
+              onMagicLinkPageFound();
+            }
             startObserver();
           }
         }, 500);

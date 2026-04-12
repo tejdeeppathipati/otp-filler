@@ -29,6 +29,53 @@ const OTP_KEYWORDS = [
   'verify', 'otp', 'pin', 'token', 'code', 'temporary', 'confirm',
   'magic link'
 ];
+const STRONG_VERIFICATION_KEYWORDS = [
+  'verification code', 'login code', 'security code', 'temporary code',
+  'one-time code', 'passcode', 'confirmation code', 'otp', 'pin',
+  'magic link', 'sign in', 'login to', 'confirm your identity',
+  'use this code', 'enter this code', 'sent you a code', 'we sent a code'
+];
+const VERIFICATION_LINK_KEYWORDS = [
+  'verify your email', 'verify email', 'verify your account',
+  'confirm your email', 'confirm email', 'confirm your account',
+  'activate your account', 'activate account',
+  'complete your registration', 'complete registration',
+  'complete sign', 'finish signing', 'finish sign',
+  'magic link', 'sign in link', 'login link', 'sign-in link',
+  'click the link', 'click the button', 'click here to verify',
+  'click here to confirm', 'click below', 'tap the link',
+  'tap the button', 'use this link', 'open this link'
+];
+const VERIFICATION_LINK_BUTTON_PATTERNS = [
+  /verify\s*(my|your)?\s*(email|account|identity)/i,
+  /confirm\s*(my|your)?\s*(email|account|identity)/i,
+  /activate\s*(my|your)?\s*account/i,
+  /complete\s*(sign|registration|setup)/i,
+  /sign\s*in/i,
+  /log\s*in/i,
+  /magic\s*link/i,
+  /click\s*here/i,
+  /verify\s*now/i,
+  /confirm\s*now/i,
+  /continue/i,
+  /yes,?\s*this\s*(is|was)\s*me/i,
+  /approve\s*sign/i,
+  /get\s*started/i
+];
+const WEAK_VERIFICATION_KEYWORDS = [
+  'verification', 'verify', 'token', 'code', 'temporary', 'confirm',
+  'expires', 'expire', 'minutes', 'email address'
+];
+const MESSAGE_BRAND_STOPWORDS = new Set([
+  'the', 'and', 'with', 'from', 'team', 'support', 'account', 'accounts',
+  'security', 'verify', 'verification', 'code', 'codes', 'login', 'sign',
+  'mail', 'email', 'noreply', 'no', 'reply', 'notify', 'notification',
+  'notifications', 'updates', 'update', 'messages', 'message', 'help',
+  'service', 'services', 'system', 'admin', 'portal', 'careers', 'career',
+  'jobs', 'job', 'welcome', 'confirm', 'temporary', 'info', 'news',
+  'promo', 'promotion', 'promotions', 'offers', 'offer', 'plus', 'gold',
+  'microsoft', 'google', 'gmail', 'outlook'
+]);
 const ALPHA_CODE_FALSE_POSITIVES = new Set([
   'login', 'magic', 'click', 'email', 'notion', 'google', 'verify',
   'signin', 'signon', 'continue', 'account', 'secure', 'security',
@@ -50,6 +97,7 @@ const POLL_TIMEOUT = 8 * 60 * 1000; // 8 minutes total
 const MAX_RETRY = 3;
 const SEEN_MESSAGE_CACHE_LIMIT = 250;
 const STATS_STORAGE_KEY = 'lifetime_stats';
+const EXTENSION_ENABLED_STORAGE_KEY = 'extension_enabled';
 const ESTIMATED_SECONDS_SAVED_PER_FILL = 22;
 const ESTIMATED_TAB_SWITCHES_PER_FILL = 2;
 const ESTIMATED_INBOX_OPENS_PER_FILL = 1;
@@ -76,6 +124,24 @@ function isAuthCancellationError(error) {
     || message.includes('User cancelled')
     || message.includes('canceled')
     || message.includes('cancelled');
+}
+
+async function getExtensionEnabled() {
+  const data = await chrome.storage.local.get(EXTENSION_ENABLED_STORAGE_KEY);
+  return data[EXTENSION_ENABLED_STORAGE_KEY] !== false;
+}
+
+async function setExtensionEnabled(enabled) {
+  await chrome.storage.local.set({ [EXTENSION_ENABLED_STORAGE_KEY]: Boolean(enabled) });
+
+  if (!enabled) {
+    for (const tabId of [...pollTimers.keys()]) {
+      stopPolling(tabId);
+    }
+  }
+
+  updatePopupBadge('');
+  return Boolean(enabled);
 }
 
 // ============================================================
@@ -749,6 +815,105 @@ function extractCode(messageText) {
   return ranked[0]?.score >= 55 ? ranked[0] : null;
 }
 
+// ============================================================
+// VERIFICATION LINK EXTRACTION
+// ============================================================
+
+function extractVerificationLink(message) {
+  const htmlBody = getMessageBody(message);
+  const subject = getSubject(message).toLowerCase();
+  const text = getMessageText(message).toLowerCase();
+
+  // Check if the email is about verification/magic links
+  const hasLinkKeyword = VERIFICATION_LINK_KEYWORDS.some(kw => text.includes(kw.toLowerCase()));
+  const isVerificationEmail = hasLinkKeyword ||
+    /magic\s*link/i.test(subject) ||
+    /verify|confirm|activate|sign\s*in/i.test(subject);
+
+  if (!isVerificationEmail) return null;
+
+  // Strategy 1: Extract from HTML <a> tags — look for verification-like button links
+  const links = [];
+  if (htmlBody) {
+    // Match <a> tags with href and their inner text
+    const anchorRegex = /<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    for (const match of htmlBody.matchAll(anchorRegex)) {
+      const href = match[1].trim();
+      const innerHtml = match[2];
+      const innerText = innerHtml.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+
+      // Skip non-http links
+      if (!href.startsWith('http')) continue;
+      // Skip unsubscribe, social, etc.
+      if (/unsubscribe|opt.?out|privacy|terms|help|support|faq|social|twitter|facebook|instagram|linkedin/i.test(href)) continue;
+      if (/unsubscribe|opt.?out|manage\s*preferences|privacy|terms/i.test(innerText)) continue;
+
+      let score = 0;
+
+      // Score based on link text matching verification patterns
+      for (const pattern of VERIFICATION_LINK_BUTTON_PATTERNS) {
+        if (pattern.test(innerText)) {
+          score += 40;
+          break;
+        }
+      }
+
+      // Score based on URL patterns
+      if (/verify|confirm|activate|magic|auth|token|signin|login|validate/i.test(href)) {
+        score += 30;
+      }
+
+      // Score based on URL having a long token/hash (common in verification links)
+      const urlPath = href.split('?')[0];
+      const urlParams = href.split('?')[1] || '';
+      if (/[a-f0-9]{20,}|[A-Za-z0-9_-]{30,}/i.test(urlPath + urlParams)) {
+        score += 20;
+      }
+
+      // Check if the <a> tag looks like a button (inline styles or classes)
+      const tagFull = match[0].toLowerCase();
+      if (/style\s*=.*(?:background|padding|border-radius|display\s*:\s*(?:inline-)?block)/i.test(tagFull)) {
+        score += 10;
+      }
+      if (/class\s*=.*(?:btn|button|cta)/i.test(tagFull)) {
+        score += 10;
+      }
+
+      if (score >= 30) {
+        links.push({ url: href, text: innerText, score });
+      }
+    }
+  }
+
+  // Strategy 2: Plain text URL extraction as fallback
+  if (links.length === 0) {
+    const plainText = getMessageText(message);
+    const urlRegex = /https?:\/\/[^\s<>"{}|\\^`\[\]]+/gi;
+    for (const match of plainText.matchAll(urlRegex)) {
+      const url = match[0].replace(/[.,;:!?)]+$/, ''); // trim trailing punctuation
+      if (/unsubscribe|opt.?out|privacy|terms|help|support|faq/i.test(url)) continue;
+
+      let score = 0;
+      if (/verify|confirm|activate|magic|auth|token|signin|login|validate/i.test(url)) {
+        score += 35;
+      }
+      if (/[a-f0-9]{20,}|[A-Za-z0-9_-]{30,}/i.test(url)) {
+        score += 20;
+      }
+
+      if (score >= 30) {
+        links.push({ url, text: '', score });
+      }
+    }
+  }
+
+  if (!links.length) return null;
+
+  // Return the highest-scoring link
+  links.sort((a, b) => b.score - a.score);
+  return links[0];
+}
+
 function isFalsePositive(code, context, position) {
   const lowerCode = code.toLowerCase();
 
@@ -812,22 +977,123 @@ function scoreSiteMatch(message, messageText, pageContext) {
   return score;
 }
 
+function getVerificationContextScore(message, messageText = '') {
+  const haystack = normalizeText([
+    getSubject(message),
+    message?.snippet || message?.bodyPreview || '',
+    messageText
+  ].join(' ')).toLowerCase();
+
+  let score = 0;
+  let strongMatches = 0;
+  let weakMatches = 0;
+
+  for (const keyword of STRONG_VERIFICATION_KEYWORDS) {
+    if (haystack.includes(keyword.toLowerCase())) {
+      strongMatches += 1;
+      score += 30;
+    }
+  }
+
+  for (const keyword of WEAK_VERIFICATION_KEYWORDS) {
+    if (haystack.includes(keyword.toLowerCase())) {
+      weakMatches += 1;
+      score += 8;
+    }
+  }
+
+  if (/\b(expire|expires|expired|valid for|within \d+ minutes?)\b/i.test(haystack)) {
+    score += 18;
+  }
+  if (/\b(confirm your identity|complete your sign in|finish signing in|secure your account)\b/i.test(haystack)) {
+    score += 24;
+  }
+  if (/\b(sent to (?:this|your) email|email address|use this code|enter this code)\b/i.test(haystack)) {
+    score += 16;
+  }
+
+  return { score, strongMatches, weakMatches };
+}
+
+function getMessageBrandTokens(message) {
+  const senderNameTokens = (getSenderName(message).toLowerCase().match(/[a-z0-9]+/g) || []);
+  const senderDomainTokens = (getSenderEmail(message).split('@')[1] || '')
+    .toLowerCase()
+    .split(/[.\-]/g);
+  const subjectTokens = (getSubject(message).toLowerCase().match(/[a-z0-9]+/g) || []);
+
+  const tokens = new Set();
+  for (const token of [...senderNameTokens, ...senderDomainTokens, ...subjectTokens]) {
+    if (token.length < 4) continue;
+    if (SITE_TOKEN_STOPWORDS.has(token) || MESSAGE_BRAND_STOPWORDS.has(token)) continue;
+    if (/^\d+$/.test(token)) continue;
+    tokens.add(token);
+  }
+
+  return [...tokens];
+}
+
+function getSiteMismatchPenalty(message, pageContext, siteScore) {
+  const siteTokens = getSiteTokens(pageContext);
+  if (!siteTokens.length || siteScore > 0) return 0;
+
+  const siteTokenSet = new Set(siteTokens);
+  const brandTokens = getMessageBrandTokens(message);
+  if (!brandTokens.length) return 0;
+
+  const mismatched = brandTokens.filter(token => !siteTokenSet.has(token));
+  if (!mismatched.length) return 0;
+
+  return mismatched.length >= 2 ? -65 : -40;
+}
+
 function buildMessageCandidate(message, pageContext, account) {
   const messageText = getMessageText(message);
   const codeMatch = extractCode(messageText);
 
-  if (!codeMatch) {
-    return null;
-  }
-
   const emailTimestamp = getMessageTimestamp(message);
   const ageMs = emailTimestamp ? Date.now() - emailTimestamp : Number.POSITIVE_INFINITY;
   const siteScore = scoreSiteMatch(message, messageText, pageContext);
-  const promising = isPromisingMessage(message, messageText);
+  const verificationContext = getVerificationContextScore(message, messageText);
+  const mismatchPenalty = getSiteMismatchPenalty(message, pageContext, siteScore);
+  const promising = isPromisingMessage(message, messageText) || verificationContext.strongMatches > 0;
   const recencyScore = ageMs <= 2 * 60 * 1000 ? 20 : ageMs <= 10 * 60 * 1000 ? 10 : 0;
+
+  // If no OTP code found, try to extract a verification link
+  if (!codeMatch) {
+    const linkMatch = extractVerificationLink(message);
+    if (!linkMatch) return null;
+
+    if (!promising && siteScore <= 0 && verificationContext.score < 32) {
+      return null;
+    }
+
+    const totalScore = linkMatch.score + siteScore + recencyScore + verificationContext.score + mismatchPenalty + (promising ? 18 : 0);
+
+    return {
+      code: null,
+      codeScore: 0,
+      verificationLink: linkMatch.url,
+      verificationLinkText: linkMatch.text,
+      sender: getSenderName(message),
+      provider: account.provider || PROVIDER_GOOGLE,
+      accountEmail: account.email,
+      accountLabel: `${getProviderLabel(account.provider)} · ${account.displayName || account.email}`,
+      siteScore,
+      verificationScore: verificationContext.score,
+      mismatchPenalty,
+      totalScore,
+      promising,
+      emailTimestamp
+    };
+  }
+
+  if (!promising && siteScore <= 0 && verificationContext.score < 32) {
+    return null;
+  }
   // The winning email is not just "latest code-like message". It should also
   // look like a verification email and match the site the user is currently on.
-  const totalScore = codeMatch.score + siteScore + recencyScore + (promising ? 30 : 0);
+  const totalScore = codeMatch.score + siteScore + recencyScore + verificationContext.score + mismatchPenalty + (promising ? 18 : 0);
 
   return {
     code: codeMatch.code,
@@ -837,6 +1103,8 @@ function buildMessageCandidate(message, pageContext, account) {
     accountEmail: account.email,
     accountLabel: `${getProviderLabel(account.provider)} · ${account.displayName || account.email}`,
     siteScore,
+    verificationScore: verificationContext.score,
+    mismatchPenalty,
     totalScore,
     promising,
     emailTimestamp
@@ -911,7 +1179,8 @@ function createPollState(tabId, fieldTimestamp, pageContext = {}, startTime = Da
     startTime,
     pageContext,
     attempt,
-    seenMessages: new Map()
+    seenMessages: new Map(),
+    failedCodes: new Set()
   };
   pollStates.set(tabId, state);
   return state;
@@ -976,7 +1245,7 @@ async function pollLoop(tabId, retryCount) {
   const state = pollStates.get(tabId);
   if (!state) return;
 
-  const { fieldTimestamp, startTime, pageContext } = state;
+  const { fieldTimestamp, startTime, pageContext, failedCodes } = state;
   const elapsed = Date.now() - startTime;
 
   // Timeout check
@@ -1022,7 +1291,7 @@ async function pollLoop(tabId, retryCount) {
         const cached = state.seenMessages.get(cacheKey);
 
         if (cached) {
-          if (!cached.tooOld && cached.candidate) {
+          if (!cached.tooOld && cached.candidate && !failedCodes.has(cached.candidate.code)) {
             candidates.push(cached.candidate);
           }
           continue;
@@ -1056,10 +1325,10 @@ async function pollLoop(tabId, retryCount) {
 
         console.log(
           '[OTP Filler BG] Candidate:',
-          candidate ? `${candidate.codeScore}/${candidate.siteScore}/${candidate.totalScore}` : 'none'
+          candidate ? `${candidate.codeScore}/${candidate.siteScore}/${candidate.verificationScore}/${candidate.totalScore}` : 'none'
         );
 
-        if (candidate) {
+        if (candidate && !failedCodes.has(candidate.code)) {
           candidates.push(candidate);
         }
       }
@@ -1076,6 +1345,34 @@ async function pollLoop(tabId, retryCount) {
       .sort((a, b) => b.totalScore - a.totalScore || b.emailTimestamp - a.emailTimestamp)[0];
 
     if (bestCandidate) {
+      // Verification link candidate (no code, but has a link)
+      if (!bestCandidate.code && bestCandidate.verificationLink) {
+        chrome.tabs.sendMessage(tabId, {
+          type: 'verification-link',
+          url: bestCandidate.verificationLink,
+          linkText: bestCandidate.verificationLinkText,
+          sender: bestCandidate.sender
+        }).catch(() => {});
+
+        const stats = await recordSuccessfulFill();
+        await chrome.storage.session.set({
+          lastFill: {
+            fullCode: null,
+            code: null,
+            verificationLink: bestCandidate.verificationLink,
+            sender: bestCandidate.sender,
+            provider: bestCandidate.provider,
+            accountEmail: bestCandidate.accountEmail,
+            time: Date.now(),
+            statsSnapshot: stats
+          }
+        });
+
+        stopPolling(tabId);
+        return;
+      }
+
+      // OTP code candidate
       chrome.tabs.sendMessage(tabId, {
         type: 'otp-code',
         code: bestCandidate.code,
@@ -1085,6 +1382,7 @@ async function pollLoop(tabId, retryCount) {
       const stats = await recordSuccessfulFill();
       await chrome.storage.session.set({
         lastFill: {
+          fullCode: bestCandidate.code,
           code: bestCandidate.code.substring(0, 2) + '****',
           sender: bestCandidate.sender,
           provider: bestCandidate.provider,
@@ -1171,25 +1469,34 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       siteTokens: []
     };
 
-    // If this is an upgrade (better OTP field found), restart polling with fresh timestamp
-    if (message.isUpgrade && pollTimers.has(tabId)) {
-      console.log('[OTP Filler BG] Upgrade detected, restarting poll for tab', tabId);
-      stopPolling(tabId);
+    getExtensionEnabled().then((enabled) => {
+      if (!enabled) {
+        chrome.tabs.sendMessage(tabId, { type: 'otp-error', error: 'disabled' }).catch(() => {});
+        sendResponse({ status: 'disabled' });
+        return;
+      }
+
+      // If this is an upgrade (better OTP field found), restart polling with fresh timestamp
+      if (message.isUpgrade && pollTimers.has(tabId)) {
+        console.log('[OTP Filler BG] Upgrade detected, restarting poll for tab', tabId);
+        stopPolling(tabId);
+        startPolling(tabId, message.timestamp || Date.now(), pageContext);
+        sendResponse({ status: 'polling_restarted' });
+        return;
+      }
+
+      // Don't start duplicate polls
+      if (pollTimers.has(tabId)) {
+        console.log('[OTP Filler BG] Already polling for tab', tabId);
+        sendResponse({ status: 'already_polling' });
+        return;
+      }
+
+      console.log('[OTP Filler BG] Starting poll for tab', tabId);
       startPolling(tabId, message.timestamp || Date.now(), pageContext);
-      sendResponse({ status: 'polling_restarted' });
-      return;
-    }
-
-    // Don't start duplicate polls
-    if (pollTimers.has(tabId)) {
-      console.log('[OTP Filler BG] Already polling for tab', tabId);
-      sendResponse({ status: 'already_polling' });
-      return;
-    }
-
-    console.log('[OTP Filler BG] Starting poll for tab', tabId);
-    startPolling(tabId, message.timestamp || Date.now(), pageContext);
-    sendResponse({ status: 'polling_started' });
+      sendResponse({ status: 'polling_started' });
+    });
+    return true;
   }
 
   if (message.type === 'otp-disconnect') {
@@ -1197,14 +1504,60 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (tabId) stopPolling(tabId);
   }
 
+  if (message.type === 'otp-retry') {
+    const tabId = sender.tab?.id;
+    if (!tabId) return;
+
+    const pageContext = message.pageContext || {
+      url: sender.tab?.url || '',
+      hostname: (() => {
+        try {
+          return new URL(sender.tab?.url || '').hostname;
+        } catch {
+          return '';
+        }
+      })(),
+      title: sender.tab?.title || '',
+      siteTokens: []
+    };
+
+    const existingState = pollStates.get(tabId);
+    const failedCode = typeof message.failedCode === 'string' ? message.failedCode.trim() : '';
+
+    if (existingState && failedCode) {
+      const existingTimer = pollTimers.get(tabId);
+      if (existingTimer) {
+        clearTimeout(existingTimer);
+        pollTimers.delete(tabId);
+      }
+      existingState.failedCodes.add(failedCode);
+      existingState.fieldTimestamp = Date.now();
+      existingState.pageContext = pageContext;
+      existingState.startTime = Date.now();
+      existingState.attempt = 0;
+      persistPollState(tabId).catch(() => {});
+      pollLoop(tabId, 0);
+      sendResponse({ status: 'retrying' });
+      return true;
+    }
+
+    stopPolling(tabId);
+    startPolling(tabId, Date.now(), pageContext);
+    sendResponse({ status: 'retry_started' });
+    return true;
+  }
+
   if (message.type === 'get-status') {
     chrome.storage.session.get(['lastFill']).then(async data => {
       const accounts = await getConnectedAccounts();
       const stats = await getLifetimeStats();
+      const enabled = await getExtensionEnabled();
+      const lastFill = data.lastFill?.fullCode ? data.lastFill : null;
       sendResponse({
+        enabled,
         connected: accounts.length > 0,
         accounts: getPublicAccounts(accounts),
-        lastFill: data.lastFill || null,
+        lastFill,
         stats,
         maxAccounts: MAX_CONNECTED_ACCOUNTS
       });
@@ -1214,6 +1567,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === 'connect-gmail' || message.type === 'connect-google') {
     launchOAuthFlow(PROVIDER_GOOGLE, '', { force: true }).then(async result => {
+      if (result && !result.error) {
+        await chrome.storage.session.remove('lastFill');
+      }
       const accounts = await getConnectedAccounts();
       sendResponse({
         success: Boolean(result && !result.error),
@@ -1227,6 +1583,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === 'connect-microsoft') {
     launchOAuthFlow(PROVIDER_MICROSOFT, '', { force: true }).then(async result => {
+      if (result && !result.error) {
+        await chrome.storage.session.remove('lastFill');
+      }
       const accounts = await getConnectedAccounts();
       sendResponse({
         success: Boolean(result && !result.error),
@@ -1241,6 +1600,31 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'disconnect-gmail' || message.type === 'disconnect-inboxes') {
     disconnectGmail().then(() => {
       sendResponse({ success: true });
+    }).catch(() => {
+      sendResponse({ success: false });
+    });
+    return true;
+  }
+
+  if (message.type === 'remove-account') {
+    removeConnectedAccount(
+      String(message.email || '').toLowerCase(),
+      message.provider === PROVIDER_MICROSOFT ? PROVIDER_MICROSOFT : PROVIDER_GOOGLE
+    ).then((accounts) => {
+      sendResponse({
+        success: true,
+        accounts: getPublicAccounts(accounts),
+        maxAccounts: MAX_CONNECTED_ACCOUNTS
+      });
+    }).catch(() => {
+      sendResponse({ success: false });
+    });
+    return true;
+  }
+
+  if (message.type === 'set-enabled') {
+    setExtensionEnabled(message.enabled !== false).then((enabled) => {
+      sendResponse({ success: true, enabled });
     }).catch(() => {
       sendResponse({ success: false });
     });

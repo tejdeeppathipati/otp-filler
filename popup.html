@@ -2,161 +2,228 @@
 <html>
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <style>
     :root {
-      --bg: #eef1f5;
-      --panel: #ffffff;
-      --panel-soft: #f9fafc;
-      --ink: #10141a;
-      --muted: #6b7788;
-      --muted-strong: #495465;
-      --line: #d9e0e7;
-      --line-strong: #c9d1db;
-      --shadow: 0 20px 42px rgba(18, 24, 38, 0.10);
-      --shadow-soft: 0 10px 24px rgba(18, 24, 38, 0.05);
-      --success: #afff52;
+      color-scheme: light;
+      --bg: #f3f4f6;
+      --bg-accent: radial-gradient(circle at top left, rgba(0, 0, 0, 0.035), transparent 36%);
+      --shell: rgba(255, 255, 255, 0.84);
+      --shell-border: rgba(15, 23, 42, 0.08);
+      --panel: rgba(255, 255, 255, 0.82);
+      --panel-strong: #ffffff;
+      --panel-muted: #f7f7f8;
+      --ink: #111318;
+      --muted: #697180;
+      --muted-strong: #49505d;
+      --line: rgba(17, 19, 24, 0.08);
+      --line-strong: rgba(17, 19, 24, 0.12);
+      --shadow: 0 24px 60px rgba(15, 23, 42, 0.10);
+      --shadow-soft: 0 12px 28px rgba(15, 23, 42, 0.06);
+      --shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+      --accent: #111318;
+      --accent-soft: rgba(17, 19, 24, 0.06);
+      --success: #1f7a4d;
+      --success-bg: rgba(31, 122, 77, 0.10);
+      --google-bg: rgba(24, 119, 242, 0.08);
+      --microsoft-bg: rgba(41, 98, 255, 0.08);
+      --radius-xl: 28px;
+      --radius-lg: 22px;
+      --radius-md: 16px;
+      --radius-sm: 12px;
     }
 
-    * { margin: 0; padding: 0; box-sizing: border-box; }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #050505;
+      --bg-accent:
+        radial-gradient(circle at top left, rgba(255, 255, 255, 0.028), transparent 34%),
+        radial-gradient(circle at bottom right, rgba(255, 255, 255, 0.015), transparent 28%);
+      --shell: rgba(10, 10, 11, 0.94);
+      --shell-border: rgba(255, 255, 255, 0.07);
+      --panel: rgba(14, 14, 16, 0.92);
+      --panel-strong: rgba(18, 18, 20, 0.97);
+      --panel-muted: rgba(255, 255, 255, 0.025);
+      --ink: #efefef;
+      --muted: rgba(239, 239, 239, 0.56);
+      --muted-strong: rgba(239, 239, 239, 0.74);
+      --line: rgba(255, 255, 255, 0.08);
+      --line-strong: rgba(255, 255, 255, 0.12);
+      --shadow: 0 28px 90px rgba(0, 0, 0, 0.62);
+      --shadow-soft: 0 14px 32px rgba(0, 0, 0, 0.34);
+      --shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+      --accent: #efefef;
+      --accent-soft: rgba(255, 255, 255, 0.08);
+      --success: #9ed6b7;
+      --success-bg: rgba(158, 214, 183, 0.12);
+      --google-bg: rgba(255, 255, 255, 0.05);
+      --microsoft-bg: rgba(255, 255, 255, 0.05);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
 
     html, body {
+      width: 372px;
+      min-height: 0;
+      font-family: "Avenir Next", "SF Pro Display", "Segoe UI Variable", "Segoe UI", sans-serif;
+      background: transparent;
       color: var(--ink);
-      background: var(--bg);
-      font-family: "Avenir Next", "SF Pro Rounded", "Segoe UI Variable", sans-serif;
+      border-radius: 42px;
+      overflow: hidden;
     }
 
     body {
-      width: 360px;
-      padding: 6px;
+      padding: 8px;
+      background-image: var(--bg-accent);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
     }
 
-    .popup {
-      background: linear-gradient(180deg, #f2f5f8, #ebeff4);
-      border: 1px solid #d6dde6;
-      border-radius: 34px;
+    .app {
+      border-radius: 42px;
+      border: 1px solid var(--shell-border);
+      background: linear-gradient(180deg, var(--shell), rgba(255, 255, 255, 0.02));
+      backdrop-filter: blur(18px);
       box-shadow: var(--shadow);
-      padding: 14px;
+      overflow: hidden;
     }
 
-    .shell {
+    .stack {
       display: flex;
       flex-direction: column;
       gap: 12px;
+      padding: 14px;
     }
 
-    .hero {
-      background: var(--panel);
+    .topbar,
+    .hero,
+    .panel,
+    .action-bar {
+      border-radius: var(--radius-lg);
       border: 1px solid var(--line);
-      border-radius: 26px;
-      padding: 16px;
+      background: linear-gradient(180deg, var(--panel-strong), var(--panel));
       box-shadow: var(--shadow-soft);
     }
 
-    .hero-top {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 12px;
+    .topbar {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 10px;
+      padding: 11px 13px;
     }
 
     .brand {
       min-width: 0;
     }
 
-    .brand-name {
-      font-size: 18px;
-      line-height: 1.05;
-      font-weight: 700;
-      letter-spacing: -0.03em;
-      color: #11161d;
+    .brand-copy {
+      min-width: 0;
+    }
+
+    .brand-title {
+      font-size: 15px;
+      line-height: 1;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+      color: var(--ink);
     }
 
     .brand-subtitle {
-      margin-top: 4px;
-      color: #748094;
-      font-size: 11px;
-      line-height: 1.25;
-      font-weight: 600;
+      display: none;
     }
 
-    .status-pill {
+    .theme-toggle,
+    .power-toggle,
+    .icon-btn {
+      width: 40px;
+      height: 40px;
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      flex-shrink: 0;
-      min-height: 42px;
-      padding: 10px 16px;
+      justify-content: center;
       border-radius: 999px;
-      background: #0f141a;
-      color: #ffffff;
-      font-size: 12px;
-      font-weight: 700;
-      letter-spacing: -0.01em;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--line-strong);
+      background: linear-gradient(180deg, var(--panel-strong), var(--panel));
+      color: var(--ink);
+      box-shadow: var(--shadow-inset);
     }
 
-    .status-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      flex-shrink: 0;
+    .theme-toggle,
+    .power-toggle,
+    .icon-btn {
+      cursor: pointer;
+      transition: background 0.18s ease, transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
     }
 
-    .status-dot.connected {
-      background: var(--success);
-      box-shadow: 0 0 12px rgba(175, 255, 82, 0.7);
+    .theme-toggle:hover,
+    .icon-btn:hover,
+    .power-toggle:hover {
+      transform: translateY(-1px);
+      border-color: var(--line-strong);
+      background: linear-gradient(180deg, var(--panel-strong), var(--panel-muted));
+      box-shadow: 0 10px 22px rgba(0, 0, 0, 0.08), var(--shadow-inset);
     }
 
-    .status-dot.disconnected {
-      background: #8b95a4;
-      box-shadow: 0 0 10px rgba(139, 149, 164, 0.35);
+    .theme-toggle svg,
+    .power-toggle svg,
+    .icon-btn svg {
+      width: 18px;
+      height: 18px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
     }
 
-    .hero-copy {
-      margin-top: 14px;
-      color: #637083;
-      font-size: 13px;
-      line-height: 1.45;
-      letter-spacing: -0.01em;
+    .toolbar-actions {
+      display: inline-flex;
+      gap: 8px;
+      align-items: center;
     }
 
-    .hero-meta {
+    .power-toggle {
+      color: var(--muted-strong);
+      position: relative;
+    }
+
+    .power-toggle[data-enabled="true"] {
+      color: var(--success);
+      border-color: rgba(31, 122, 77, 0.18);
+      background: linear-gradient(180deg, rgba(31, 122, 77, 0.18), rgba(31, 122, 77, 0.08));
+      box-shadow: 0 0 0 1px rgba(31, 122, 77, 0.05), var(--shadow-inset);
+    }
+
+    .hero {
+      padding: 12px 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      margin-top: 14px;
-      padding-top: 14px;
-      border-top: 1px solid rgba(17, 22, 29, 0.08);
     }
 
-    .hero-chip {
-      display: inline-flex;
-      align-items: center;
-      min-height: 36px;
-      padding: 8px 14px;
-      border-radius: 999px;
-      background: #f5f7fa;
-      border: 1px solid var(--line-strong);
-      color: #161c24;
-      font-size: 12px;
-      font-weight: 700;
+    .hero.hidden {
+      display: none;
     }
 
-    .status-note {
-      color: #6f7a8b;
-      font-size: 12px;
+    .hero-title {
+      font-size: 11px;
+      line-height: 1;
       font-weight: 600;
       letter-spacing: -0.01em;
-      text-align: right;
+      color: var(--muted);
+    }
+
+    .hero-summary {
+      color: var(--ink);
+      font-size: 13px;
+      line-height: 1;
+      letter-spacing: -0.02em;
+      font-weight: 620;
     }
 
     .panel {
-      background: var(--panel);
-      border: 1px solid var(--line);
-      border-radius: 26px;
       padding: 14px;
-      box-shadow: var(--shadow-soft);
     }
 
     .panel-header {
@@ -164,27 +231,69 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      margin-bottom: 10px;
+      margin-bottom: 12px;
     }
 
-    .panel-kicker {
-      color: #7c8798;
+    .panel-header-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .settings-wrap {
+      position: relative;
+    }
+
+    .panel-title {
       font-size: 11px;
-      font-weight: 800;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--muted);
     }
 
     .panel-meta {
-      color: #4d5766;
       font-size: 12px;
-      font-weight: 700;
+      font-weight: 560;
+      color: var(--muted-strong);
+    }
+
+    .settings-menu {
+      position: absolute;
+      top: calc(100% + 8px);
+      right: 0;
+      min-width: 170px;
+      padding: 6px;
+      border-radius: 14px;
+      border: 1px solid var(--line);
+      background: linear-gradient(180deg, var(--panel-strong), var(--panel));
+      box-shadow: var(--shadow-soft);
+      display: grid;
+      gap: 4px;
+      z-index: 10;
+    }
+
+    .settings-item {
+      height: 34px;
+      border: 0;
+      border-radius: 10px;
+      background: transparent;
+      color: var(--ink);
+      text-align: left;
+      padding: 0 10px;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 560;
+      cursor: pointer;
+    }
+
+    .settings-item:hover {
+      background: var(--panel-muted);
     }
 
     .accounts-list {
       display: grid;
       gap: 8px;
-      max-height: 142px;
+      max-height: 164px;
       overflow: auto;
       padding-right: 2px;
     }
@@ -195,73 +304,142 @@
 
     .accounts-list::-webkit-scrollbar-thumb {
       border-radius: 999px;
-      background: #d6dde6;
+      background: var(--line-strong);
     }
 
-    .account-card {
+    .account-row {
       display: grid;
-      grid-template-columns: 42px minmax(0, 1fr);
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 9px;
       align-items: center;
-      gap: 12px;
-      padding: 11px 12px;
-      border-radius: 20px;
+      padding: 9px 10px;
+      border-radius: var(--radius-md);
       border: 1px solid var(--line);
-      background: linear-gradient(180deg, #ffffff, #fbfcfd);
-    }
-
-    .account-badge {
-      width: 42px;
-      height: 42px;
-      display: grid;
-      place-items: center;
-      border-radius: 15px;
-      background: #222933;
-      color: #ffffff;
-      font-size: 14px;
-      font-weight: 800;
-      letter-spacing: -0.02em;
+      background: linear-gradient(180deg, var(--panel-muted), transparent);
     }
 
     .account-name {
-      color: #131820;
-      font-size: 14px;
-      font-weight: 700;
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 620;
       line-height: 1.2;
-      letter-spacing: -0.02em;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      letter-spacing: -0.01em;
+      word-break: break-all;
     }
 
-    .account-email {
-      margin-top: 2px;
+    .account-detail {
+      display: none;
+    }
+
+    .account-remove {
+      width: 28px;
+      height: 28px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--panel-muted);
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+      line-height: 1;
+      cursor: pointer;
+      transition: border-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
+    }
+
+    .account-remove:hover {
+      transform: translateY(-1px);
+      border-color: var(--line-strong);
+      color: var(--ink);
+    }
+
+    .account-remove.hidden {
+      display: none;
+    }
+
+    .last-fill {
+      display: grid;
+      gap: 6px;
+    }
+
+    .last-fill .panel-header {
+      margin-bottom: 4px;
+    }
+
+    .last-fill-empty {
+      min-height: 18px;
+      display: flex;
+      align-items: center;
       color: var(--muted);
       font-size: 12px;
-      line-height: 1.3;
+      line-height: 1.35;
       letter-spacing: -0.01em;
+      margin-bottom: 4px;
     }
 
-    .panel-divider {
-      height: 1px;
-      margin: 12px 2px;
-      background: rgba(17, 22, 29, 0.08);
+    .typing-caret::after {
+      content: "|";
+      margin-left: 2px;
+      color: var(--muted-strong);
+      animation: blink 1s step-end infinite;
     }
 
-    .last-code {
-      color: #11161d;
-      font-size: 22px;
+    @keyframes blink {
+      50% { opacity: 0; }
+    }
+
+    .fill-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .fill-code {
+      font-size: 17px;
       line-height: 1;
-      font-weight: 800;
-      letter-spacing: -0.04em;
-      margin-bottom: 8px;
+      font-weight: 580;
+      letter-spacing: -0.02em;
+      color: var(--ink);
     }
 
-    .last-source {
-      color: #556171;
-      font-size: 12px;
+    .fill-source {
+      color: var(--muted-strong);
+      font-size: 11px;
       line-height: 1.4;
       letter-spacing: -0.01em;
       word-break: break-word;
+    }
+
+    .fill-actions {
+      display: inline-flex;
+      gap: 6px;
+      align-items: center;
+    }
+
+    #revealCodeBtn {
+      width: 34px;
+      height: 34px;
+      color: var(--muted);
+      opacity: 0.72;
+    }
+
+    #revealCodeBtn:hover {
+      opacity: 1;
+    }
+
+    #copyCodeBtn {
+      width: 40px;
+      height: 40px;
+      background: linear-gradient(180deg, var(--panel-strong), var(--panel-muted));
+      border-color: var(--line-strong);
+      color: var(--ink);
+    }
+
+    .divider {
+      height: 1px;
+      background: var(--line);
+      margin: 10px 0;
     }
 
     .stats-grid {
@@ -271,155 +449,238 @@
     }
 
     .stat-card {
-      padding: 10px 10px 11px;
-      border-radius: 18px;
+      min-height: 62px;
+      padding: 7px 9px;
+      border-radius: var(--radius-md);
       border: 1px solid var(--line);
-      background: linear-gradient(180deg, #ffffff, #fbfcfd);
-      min-width: 0;
+      background: linear-gradient(180deg, var(--panel-muted), transparent);
+      display: grid;
+      grid-template-rows: 22px 24px;
+      align-content: center;
+      gap: 4px;
+      text-align: center;
     }
 
     .stat-value {
-      color: #11161d;
-      font-size: 18px;
+      width: 100%;
+      font-size: 14px;
       line-height: 1;
-      font-weight: 800;
-      letter-spacing: -0.04em;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink);
+      display: flex;
+      align-items: end;
+      justify-content: center;
     }
 
     .stat-label {
-      margin-top: 5px;
-      color: #6b7788;
-      font-size: 11px;
-      line-height: 1.2;
-      font-weight: 600;
+      width: 100%;
+      color: var(--muted);
+      font-size: 10.5px;
+      line-height: 1.15;
+      font-weight: 500;
       letter-spacing: -0.01em;
+      display: flex;
+      align-items: start;
+      justify-content: center;
+      text-wrap: balance;
     }
 
-    .actions {
+    #statsTimeSaved + .stat-label {
+      padding-top: 1px;
+    }
+
+    .action-bar {
+      padding: 12px;
       display: grid;
       gap: 10px;
     }
 
-    .actions-connect {
+    .actions-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 10px;
     }
 
     .btn {
-      border: none;
+      height: 42px;
       border-radius: 999px;
-      padding: 13px 16px;
-      cursor: pointer;
-      font-size: 14px;
-      font-weight: 700;
+      border: 1px solid var(--line);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 620;
       letter-spacing: -0.02em;
-      transition:
-        transform 0.18s ease,
-        box-shadow 0.18s ease,
-        background 0.18s ease,
-        color 0.18s ease,
-        opacity 0.18s ease;
+      cursor: pointer;
+      transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease, color 0.18s ease, opacity 0.18s ease;
+    }
+
+    .btn:hover:not(:disabled) {
+      transform: translateY(-1px);
+      border-color: var(--line-strong);
     }
 
     .btn:disabled {
       cursor: default;
-      opacity: 0.72;
+      opacity: 0.55;
       transform: none;
     }
 
     .btn-primary {
-      color: #ffffff;
-      background: #0f141a;
-      box-shadow: 0 14px 24px rgba(18, 24, 38, 0.12);
-    }
-
-    .btn-primary:hover:not(:disabled) {
-      transform: translateY(-1px);
-      background: #151b22;
+      background: var(--accent);
+      color: var(--bg);
+      border-color: transparent;
     }
 
     .btn-secondary {
-      color: #1a212a;
-      background: #ffffff;
-      border: 1px solid var(--line-strong);
+      background: var(--panel-muted);
+      color: var(--ink);
     }
 
-    .btn-secondary-dark {
-      color: #1a212a;
-      background: #eef2f6;
-      border: 1px solid var(--line-strong);
+    .btn-wide {
+      width: 100%;
     }
 
-    .btn-secondary-dark:hover:not(:disabled) {
-      transform: translateY(-1px);
-      background: #f6f8fb;
+    .fill-actions .icon-btn {
+      width: 38px;
+      height: 38px;
     }
 
-    .btn-secondary:hover:not(:disabled) {
-      transform: translateY(-1px);
-      background: #fbfcfd;
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 18px;
+      transform: translateX(-50%) translateY(8px);
+      min-width: 120px;
+      max-width: 260px;
+      padding: 9px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: linear-gradient(180deg, var(--panel-strong), var(--panel));
+      box-shadow: var(--shadow-soft);
+      color: var(--ink);
+      font-size: 11px;
+      font-weight: 560;
+      text-align: center;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s ease, transform 0.18s ease;
+    }
+
+    .toast.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
     }
 
     .hidden { display: none; }
   </style>
 </head>
 <body>
-  <main class="popup">
-    <div class="shell">
+  <main class="app">
+    <div class="stack">
+      <section class="topbar">
+        <div class="brand">
+          <div class="brand-copy">
+            <div class="brand-title">Code Filler</div>
+          </div>
+        </div>
+
+        <div class="toolbar-actions">
+          <button class="theme-toggle" id="themeToggle" type="button" aria-label="Toggle theme">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="4.25"></circle>
+              <path d="M12 2.75v2.1"></path>
+              <path d="M12 19.15v2.1"></path>
+              <path d="M4.75 12h2.1"></path>
+              <path d="M17.15 12h2.1"></path>
+              <path d="M5.92 5.92l1.48 1.48"></path>
+              <path d="M16.6 16.6l1.48 1.48"></path>
+              <path d="M5.92 18.08l1.48-1.48"></path>
+              <path d="M16.6 7.4l1.48-1.48"></path>
+            </svg>
+          </button>
+
+          <button class="power-toggle" id="enabledToggle" type="button" aria-label="Toggle verification autofill">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3.2v7.2"></path>
+              <path d="M7.56 5.9a7.25 7.25 0 1 0 8.88 0"></path>
+            </svg>
+          </button>
+        </div>
+      </section>
+
       <section class="hero">
-        <div class="hero-top">
-          <div class="brand">
-            <div class="brand-name">OTP Filler</div>
-            <div class="brand-subtitle">Verification codes from Google and Microsoft inboxes.</div>
-          </div>
-          <div class="status-pill">
-            <span class="status-dot disconnected" id="statusDot"></span>
-            <span id="statusBadgeText">Offline</span>
-          </div>
-        </div>
-
-        <p class="hero-copy" id="statusText">Link a Google or Microsoft inbox and OTP Filler will only wake when a verification screen appears.</p>
-
-        <div class="hero-meta">
-          <div class="hero-chip" id="accountsCount">0 inboxes</div>
-          <div class="status-note" id="statusNote">Event-driven polling</div>
-        </div>
+        <div class="hero-title" id="heroTitle">Connected</div>
+        <p class="hero-summary" id="statusText">0 / 5</p>
       </section>
 
       <section class="panel hidden" id="detailsPanel">
         <div id="accountsBox">
           <div class="panel-header">
-            <span class="panel-kicker">Connected Inboxes</span>
+            <span class="panel-title">Connected</span>
+            <div class="panel-header-actions">
+              <span class="panel-meta" id="accountsMeta">0 active</span>
+              <div class="settings-wrap">
+                <button class="icon-btn hidden" id="settingsBtn" type="button" aria-label="Settings">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="2.8"></circle>
+                    <path d="M19.4 15a1 1 0 0 0 .2 1.1l.05.05a1.8 1.8 0 0 1 0 2.54 1.8 1.8 0 0 1-2.54 0l-.05-.05a1 1 0 0 0-1.1-.2 1 1 0 0 0-.6.92V19.5A1.8 1.8 0 0 1 13.6 21h-3.2a1.8 1.8 0 0 1-1.8-1.8v-.08a1 1 0 0 0-.6-.92 1 1 0 0 0-1.1.2l-.05.05a1.8 1.8 0 0 1-2.54 0 1.8 1.8 0 0 1 0-2.54l.05-.05a1 1 0 0 0 .2-1.1 1 1 0 0 0-.92-.6H3.5A1.8 1.8 0 0 1 2 12.4v-.8a1.8 1.8 0 0 1 1.8-1.8h.08a1 1 0 0 0 .92-.6 1 1 0 0 0-.2-1.1l-.05-.05a1.8 1.8 0 0 1 0-2.54 1.8 1.8 0 0 1 2.54 0l.05.05a1 1 0 0 0 1.1.2 1 1 0 0 0 .6-.92V4.5A1.8 1.8 0 0 1 10.4 3h3.2a1.8 1.8 0 0 1 1.8 1.8v.08a1 1 0 0 0 .6.92 1 1 0 0 0 1.1-.2l.05-.05a1.8 1.8 0 0 1 2.54 0 1.8 1.8 0 0 1 0 2.54l-.05.05a1 1 0 0 0-.2 1.1 1 1 0 0 0 .92.6h.08A1.8 1.8 0 0 1 22 11.6v.8a1.8 1.8 0 0 1-1.8 1.8h-.08a1 1 0 0 0-.92.6z"></path>
+                  </svg>
+                </button>
+                <div class="settings-menu hidden" id="settingsMenu">
+                  <button class="settings-item" id="toggleManageBtn" type="button">Manage inboxes</button>
+                  <button class="settings-item" id="disconnectAllBtn" type="button">Disconnect all inboxes</button>
+                </div>
+              </div>
+            </div>
           </div>
           <div class="accounts-list" id="accountsList"></div>
         </div>
 
-        <div class="panel-divider hidden" id="lastFillDivider"></div>
+        <div class="divider hidden" id="lastFillDivider"></div>
 
-        <div class="hidden" id="lastFillBox">
+        <div class="last-fill hidden" id="lastFillBox">
           <div class="panel-header">
-            <span class="panel-kicker">Latest Fill</span>
+            <span class="panel-title">Latest Fill</span>
             <span class="panel-meta" id="lastFillTime"></span>
           </div>
-          <div class="last-code" id="lastFillCode"></div>
-          <div class="last-source" id="lastFillSource"></div>
+          <div class="fill-top" id="lastFillTop">
+            <div class="fill-code" id="lastFillCode"></div>
+            <div class="fill-actions">
+              <button class="icon-btn" id="revealCodeBtn" type="button" aria-label="Reveal verification code">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M2.5 12s3.8-5.5 9.5-5.5 9.5 5.5 9.5 5.5-3.8 5.5-9.5 5.5-9.5-5.5-9.5-5.5z"></path>
+                  <circle cx="12" cy="12" r="2.5"></circle>
+                </svg>
+              </button>
+              <button class="icon-btn" id="copyCodeBtn" type="button" aria-label="Copy verification code">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="9" y="9" width="10" height="10" rx="2.2"></rect>
+                  <path d="M7 15H5.8A1.8 1.8 0 0 1 4 13.2V5.8A1.8 1.8 0 0 1 5.8 4h7.4A1.8 1.8 0 0 1 15 5.8V7"></path>
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div class="fill-source" id="lastFillSource"></div>
+          <div class="last-fill-empty hidden" id="lastFillEmpty">
+            <span class="typing-caret" id="lastFillEmptyText"></span>
+          </div>
         </div>
 
-        <div class="panel-divider hidden" id="statsDivider"></div>
+        <div class="divider hidden" id="statsDivider"></div>
 
         <div class="hidden" id="statsBox">
           <div class="panel-header">
-            <span class="panel-kicker">Impact</span>
+            <span class="panel-title">Analytics</span>
           </div>
           <div class="stats-grid">
             <div class="stat-card">
               <div class="stat-value" id="statsFills">0</div>
-              <div class="stat-label">Codes autofilled</div>
+              <div class="stat-label">Autofills</div>
             </div>
             <div class="stat-card">
               <div class="stat-value" id="statsTabSwitches">0</div>
-              <div class="stat-label">Tab hops avoided</div>
+              <div class="stat-label">Tabs skipped</div>
             </div>
             <div class="stat-card">
               <div class="stat-value" id="statsTimeSaved">0m</div>
@@ -429,15 +690,15 @@
         </div>
       </section>
 
-      <div class="actions">
-        <div class="actions-connect">
-          <button class="btn btn-primary" id="connectGoogleBtn">Connect Google</button>
-          <button class="btn btn-secondary-dark" id="connectMicrosoftBtn">Connect Microsoft</button>
+      <section class="action-bar">
+        <div class="actions-grid">
+          <button class="btn btn-primary" id="connectGoogleBtn" type="button">Link Gmail</button>
+          <button class="btn btn-secondary" id="connectMicrosoftBtn" type="button">Link Microsoft</button>
         </div>
-        <button class="btn btn-secondary hidden" id="disconnectBtn">Disconnect All</button>
-      </div>
+      </section>
     </div>
   </main>
+  <div class="toast hidden" id="toast"></div>
 
   <script src="popup.js"></script>
 </body>

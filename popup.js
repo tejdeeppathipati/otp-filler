@@ -1,18 +1,26 @@
 // OTP Filler — Popup Script
 
-const statusDot = document.getElementById('statusDot');
-const statusBadgeText = document.getElementById('statusBadgeText');
 const statusText = document.getElementById('statusText');
-const statusNote = document.getElementById('statusNote');
+const heroTitle = document.getElementById('heroTitle');
+const heroSection = document.querySelector('.hero');
 const detailsPanel = document.getElementById('detailsPanel');
 const accountsBox = document.getElementById('accountsBox');
-const accountsCount = document.getElementById('accountsCount');
+const accountsMeta = document.getElementById('accountsMeta');
 const accountsList = document.getElementById('accountsList');
+const settingsBtn = document.getElementById('settingsBtn');
+const settingsMenu = document.getElementById('settingsMenu');
+const toggleManageBtn = document.getElementById('toggleManageBtn');
+const disconnectAllBtn = document.getElementById('disconnectAllBtn');
 const lastFillDivider = document.getElementById('lastFillDivider');
 const lastFillBox = document.getElementById('lastFillBox');
 const lastFillTime = document.getElementById('lastFillTime');
+const lastFillTop = document.getElementById('lastFillTop');
 const lastFillCode = document.getElementById('lastFillCode');
 const lastFillSource = document.getElementById('lastFillSource');
+const lastFillEmpty = document.getElementById('lastFillEmpty');
+const lastFillEmptyText = document.getElementById('lastFillEmptyText');
+const revealCodeBtn = document.getElementById('revealCodeBtn');
+const copyCodeBtn = document.getElementById('copyCodeBtn');
 const statsDivider = document.getElementById('statsDivider');
 const statsBox = document.getElementById('statsBox');
 const statsFills = document.getElementById('statsFills');
@@ -20,13 +28,39 @@ const statsTabSwitches = document.getElementById('statsTabSwitches');
 const statsTimeSaved = document.getElementById('statsTimeSaved');
 const connectGoogleBtn = document.getElementById('connectGoogleBtn');
 const connectMicrosoftBtn = document.getElementById('connectMicrosoftBtn');
-const disconnectBtn = document.getElementById('disconnectBtn');
+const themeToggle = document.getElementById('themeToggle');
+const enabledToggle = document.getElementById('enabledToggle');
+const toast = document.getElementById('toast');
+
 const MAX_CONNECTED_ACCOUNTS = 5;
+const THEME_STORAGE_KEY = 'popup_theme';
+const EMPTY_STATE_INDEX_KEY = 'popup_empty_state_index';
+const DARK_THEME = 'dark';
+const LIGHT_THEME = 'light';
+const RECENT_FILL_WINDOW_MS = 30 * 60 * 1000;
+const EMPTY_LAST_FILL_MESSAGES = [
+  'Waiting for the next verification code.',
+  'Nothing recent yet. Link an inbox and trigger a verification flow.',
+  'The next code will show up here when a fill happens.',
+  'No recent fill. Open a sign-in flow and this panel will update.'
+];
+const EMPTY_LAST_FILL_NO_ACCOUNT_MESSAGES = [
+  'Link a Gmail or Microsoft inbox to start catching verification codes.',
+  'No inbox linked yet. Add one and this panel will update when a fill happens.',
+  'Link an account first. Recent verification codes will show up here.'
+];
 
 let currentAccounts = [];
 let currentLastFill = null;
 let currentStats = null;
 let currentMaxAccounts = MAX_CONNECTED_ACCOUNTS;
+let currentTheme = LIGHT_THEME;
+let currentEnabled = true;
+let managingAccounts = false;
+let revealLastFillCode = false;
+let toastTimer = null;
+let emptyStateTimer = null;
+let emptyStateMessageIndex = 0;
 
 function getTimeAgo(timestamp) {
   const seconds = Math.floor((Date.now() - timestamp) / 1000);
@@ -47,107 +81,236 @@ function formatSavedTime(totalSeconds) {
   return `${Math.round(hours)}h`;
 }
 
-function getAccountInitials(account) {
-  const source = account.displayName && account.displayName !== account.email
-    ? account.displayName
-    : account.email.split('@')[0];
-
-  const parts = source.split(/[\s._-]+/).filter(Boolean);
-  const initials = parts.slice(0, 2).map(part => part[0].toUpperCase()).join('');
-  return initials || account.email[0].toUpperCase();
+function getAccountSubtitle(account) {
+  const domain = account.email.split('@')[1];
+  if (!domain) {
+    return '';
+  }
+  return '';
 }
 
-function getAccountSubtitle(account) {
-  const providerLabel = account.provider === 'microsoft' ? 'Microsoft' : 'Google';
-  if (account.displayName && account.displayName !== account.email) {
-    return `${providerLabel} · ${account.email}`;
+function getDisplayCode(lastFill) {
+  if (!lastFill) return '';
+  if (!lastFill.fullCode) return '';
+  if (revealLastFillCode) return lastFill.fullCode;
+
+  const visiblePrefix = lastFill.fullCode.slice(0, Math.min(2, lastFill.fullCode.length));
+  return `${visiblePrefix}***`;
+}
+
+function renderLastFillCode() {
+  lastFillCode.textContent = getDisplayCode(currentLastFill);
+  const hasLastFill = Boolean(currentLastFill?.fullCode);
+  revealCodeBtn.classList.toggle('hidden', !hasLastFill);
+  copyCodeBtn.classList.toggle('hidden', !hasLastFill);
+  revealCodeBtn.disabled = !hasLastFill;
+  copyCodeBtn.disabled = !hasLastFill;
+}
+
+function stopEmptyStateTyping() {
+  if (emptyStateTimer) {
+    clearTimeout(emptyStateTimer);
+    emptyStateTimer = null;
+  }
+}
+
+function startEmptyStateTyping() {
+  stopEmptyStateTyping();
+
+  const messages = currentAccounts.length > 0
+    ? EMPTY_LAST_FILL_MESSAGES
+    : EMPTY_LAST_FILL_NO_ACCOUNT_MESSAGES;
+  const message = messages[emptyStateMessageIndex % messages.length];
+  let charIndex = 0;
+
+  lastFillEmptyText.textContent = '';
+
+  function tick() {
+    charIndex += 1;
+    lastFillEmptyText.textContent = message.slice(0, charIndex);
+
+    if (charIndex < message.length) {
+      emptyStateTimer = setTimeout(tick, 22);
+      return;
+    }
+
+    emptyStateMessageIndex = (emptyStateMessageIndex + 1) % messages.length;
+    chrome.storage.local.set({ [EMPTY_STATE_INDEX_KEY]: emptyStateMessageIndex }).catch(() => {});
   }
 
-  const domain = account.email.split('@')[1];
-  return domain ? `${providerLabel} · ${domain}` : `${providerLabel} inbox`;
+  emptyStateTimer = setTimeout(tick, 80);
+}
+
+function showToast(message) {
+  toast.textContent = message;
+  toast.classList.remove('hidden');
+  requestAnimationFrame(() => toast.classList.add('visible'));
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.classList.remove('visible');
+    setTimeout(() => toast.classList.add('hidden'), 180);
+  }, 1400);
+}
+
+function setEnabledState(enabled) {
+  currentEnabled = Boolean(enabled);
+  enabledToggle.dataset.enabled = String(currentEnabled);
+}
+
+function setTheme(theme) {
+  currentTheme = theme === DARK_THEME ? DARK_THEME : LIGHT_THEME;
+  document.documentElement.dataset.theme = currentTheme;
+  chrome.storage.local.set({ [THEME_STORAGE_KEY]: currentTheme }).catch(() => {});
+}
+
+function toggleTheme() {
+  setTheme(currentTheme === DARK_THEME ? LIGHT_THEME : DARK_THEME);
+}
+
+function hydrateTheme() {
+  chrome.storage.local.get(THEME_STORAGE_KEY, (data) => {
+    const preferred = data?.[THEME_STORAGE_KEY];
+    const systemPrefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    setTheme(preferred || (systemPrefersDark ? DARK_THEME : LIGHT_THEME));
+  });
+}
+
+function hydrateEmptyStateIndex() {
+  chrome.storage.local.get(EMPTY_STATE_INDEX_KEY, (data) => {
+    emptyStateMessageIndex = Number.isInteger(data?.[EMPTY_STATE_INDEX_KEY])
+      ? data[EMPTY_STATE_INDEX_KEY]
+      : 0;
+  });
 }
 
 function renderAccounts(accounts) {
   accountsList.replaceChildren();
 
   for (const account of accounts) {
-    const card = document.createElement('div');
-    card.className = 'account-card';
-
-    const badge = document.createElement('div');
-    badge.className = 'account-badge';
-    badge.textContent = getAccountInitials(account);
+    const row = document.createElement('div');
+    row.className = 'account-row';
 
     const copy = document.createElement('div');
     const name = document.createElement('div');
     name.className = 'account-name';
-    name.textContent = account.displayName && account.displayName !== account.email
-      ? account.displayName
-      : account.email;
+    name.textContent = account.email;
 
-    const email = document.createElement('div');
-    email.className = 'account-email';
-    email.textContent = getAccountSubtitle(account);
+    const detail = document.createElement('div');
+    detail.className = 'account-detail';
+    detail.textContent = getAccountSubtitle(account);
 
-    copy.append(name, email);
-    card.append(badge, copy);
-    accountsList.appendChild(card);
+    const removeButton = document.createElement('button');
+    removeButton.className = `account-remove${managingAccounts ? '' : ' hidden'}`;
+    removeButton.type = 'button';
+    removeButton.setAttribute('aria-label', `Remove ${account.email}`);
+    removeButton.textContent = '×';
+    removeButton.addEventListener('click', () => removeAccount(account));
+
+    copy.append(name);
+    if (detail.textContent) {
+      copy.append(detail);
+    }
+    row.append(copy, removeButton);
+    accountsList.appendChild(row);
   }
 }
 
-function updateUI(accounts, lastFill, stats, maxAccounts = MAX_CONNECTED_ACCOUNTS) {
+function removeAccount(account) {
+  chrome.runtime.sendMessage({
+    type: 'remove-account',
+    email: account.email,
+    provider: account.provider
+  }, (response) => {
+    if (chrome.runtime.lastError || !response?.success) {
+      showToast('Could not remove inbox');
+      return;
+    }
+
+    updateUI(
+      response.accounts || [],
+      currentLastFill,
+      currentStats,
+      response.maxAccounts || currentMaxAccounts,
+      currentEnabled
+    );
+    showToast('Inbox removed');
+  });
+}
+
+function updateStatusWithConnectError(response) {
+  showToast(
+    response?.error === 'max_accounts'
+      ? 'Inbox limit reached'
+      : response?.error === 'microsoft_not_configured'
+        ? 'Microsoft setup needed'
+        : 'Connection failed'
+  );
+}
+
+function updateUI(accounts, lastFill, stats, maxAccounts = MAX_CONNECTED_ACCOUNTS, enabled = true) {
   currentAccounts = accounts;
-  currentLastFill = lastFill;
   currentStats = stats;
   currentMaxAccounts = maxAccounts || MAX_CONNECTED_ACCOUNTS;
-  connectGoogleBtn.disabled = false;
-  connectMicrosoftBtn.disabled = false;
-  disconnectBtn.disabled = false;
+  currentEnabled = enabled !== false;
+  revealLastFillCode = false;
 
   const connected = accounts.length > 0;
   const accountCount = accounts.length;
-  const accountLabel = `${accountCount} inbox${accountCount === 1 ? '' : 'es'}`;
   const atAccountLimit = accountCount >= currentMaxAccounts;
+  const hasStats = Boolean(stats && stats.fills > 0);
+  const hasRecentLastFill = Boolean(
+    lastFill?.fullCode &&
+    Number.isFinite(lastFill.time) &&
+    (Date.now() - lastFill.time) <= RECENT_FILL_WINDOW_MS
+  );
+  currentLastFill = hasRecentLastFill ? lastFill : null;
+  setEnabledState(currentEnabled);
 
-  statusDot.className = `status-dot ${connected ? 'connected' : 'disconnected'}`;
-  statusBadgeText.textContent = connected ? 'Ready' : 'Offline';
-  statusText.textContent = connected
-    ? `Watching ${accountLabel}. It wakes only when a verification field appears, then checks recent mail and fills the best match.`
-    : 'Connect a Google or Microsoft inbox and it will wait for a real verification screen before checking mail.';
-  statusNote.textContent = connected
-    ? `${accountCount}/${currentMaxAccounts} connected`
-    : `Google Workspace and Microsoft 365 supported`;
-  accountsCount.textContent = `${accountLabel} / ${currentMaxAccounts} max`;
-  connectGoogleBtn.textContent = atAccountLimit ? 'Limit Reached' : connected ? 'Add Google' : 'Connect Google';
-  connectMicrosoftBtn.textContent = atAccountLimit ? 'Limit Reached' : connected ? 'Add Microsoft' : 'Connect Microsoft';
+  heroTitle.textContent = currentEnabled ? 'Connected' : 'Paused';
+  statusText.textContent = `${accountCount} / ${currentMaxAccounts}`;
+  accountsMeta.textContent = `${accountCount} / ${currentMaxAccounts}`;
+  heroSection.classList.toggle('hidden', connected);
+
   connectGoogleBtn.disabled = atAccountLimit;
   connectMicrosoftBtn.disabled = atAccountLimit;
 
+  connectGoogleBtn.textContent = atAccountLimit ? 'Limit Reached' : 'Link Gmail';
+  connectMicrosoftBtn.textContent = atAccountLimit ? 'Limit Reached' : 'Link Microsoft';
   accountsBox.classList.toggle('hidden', !connected);
-  disconnectBtn.classList.toggle('hidden', !connected);
+  settingsBtn.classList.toggle('hidden', !connected);
+  settingsMenu.classList.add('hidden');
+  toggleManageBtn.textContent = managingAccounts ? 'Done managing' : 'Manage inboxes';
 
   if (connected) {
     renderAccounts(accounts);
   } else {
     accountsList.replaceChildren();
+    managingAccounts = false;
   }
 
-  if (lastFill) {
+  if (hasRecentLastFill) {
     lastFillBox.classList.remove('hidden');
     lastFillTime.textContent = getTimeAgo(lastFill.time);
-    lastFillCode.textContent = lastFill.code;
-    const providerLabel = lastFill.provider === 'microsoft' ? 'Microsoft' : 'Google';
+    lastFillTop.classList.remove('hidden');
+    lastFillSource.classList.remove('hidden');
+    lastFillEmpty.classList.add('hidden');
+    renderLastFillCode();
     lastFillSource.textContent = lastFill.accountEmail
-      ? `${lastFill.sender} via ${providerLabel} · ${lastFill.accountEmail}`
+      ? `${lastFill.sender} · ${lastFill.accountEmail}`
       : `${lastFill.sender}`;
+    stopEmptyStateTyping();
   } else {
-    lastFillBox.classList.add('hidden');
+    lastFillBox.classList.remove('hidden');
     lastFillTime.textContent = '';
+    lastFillTop.classList.add('hidden');
+    lastFillSource.classList.add('hidden');
     lastFillCode.textContent = '';
     lastFillSource.textContent = '';
+    lastFillEmpty.classList.remove('hidden');
+    renderLastFillCode();
+    startEmptyStateTyping();
   }
 
-  const hasStats = Boolean(stats && stats.fills > 0);
   if (hasStats) {
     statsBox.classList.remove('hidden');
     statsFills.textContent = String(stats.fills);
@@ -160,59 +323,77 @@ function updateUI(accounts, lastFill, stats, maxAccounts = MAX_CONNECTED_ACCOUNT
     statsTimeSaved.textContent = '0m';
   }
 
-  lastFillDivider.classList.toggle('hidden', !connected || !lastFill);
-  statsDivider.classList.toggle('hidden', !hasStats || (!connected && !lastFill));
-  detailsPanel.classList.toggle('hidden', !connected && !lastFill && !hasStats);
-}
-
-chrome.runtime.sendMessage({ type: 'get-status' }, (response) => {
-  if (chrome.runtime.lastError) {
-    updateUI([], null);
-    return;
-  }
-
-  updateUI(
-    response.accounts || [],
-    response.lastFill || null,
-    response.stats || null,
-    response.maxAccounts || MAX_CONNECTED_ACCOUNTS
-  );
-});
-
-function updateStatusWithConnectError(response) {
-  statusText.textContent = response?.error === 'max_accounts'
-    ? `You can connect up to ${response.maxAccounts || currentMaxAccounts} inboxes.`
-    : response?.error === 'microsoft_not_configured'
-      ? 'Microsoft inbox support needs a Microsoft app client ID in background.js.'
-      : 'Connection failed. Try again.';
+  lastFillDivider.classList.toggle('hidden', !connected);
+  statsDivider.classList.toggle('hidden', !hasStats || (!connected && !hasRecentLastFill));
+  detailsPanel.classList.toggle('hidden', !connected && !hasStats);
 }
 
 function handleConnectResponse(response) {
   if (response?.success) {
     updateUI(
       response.accounts || [],
-      currentLastFill,
+      null,
       currentStats,
-      response.maxAccounts || currentMaxAccounts
+      response.maxAccounts || currentMaxAccounts,
+      currentEnabled
     );
+    showToast('Inbox linked');
     return;
   }
 
   updateUI(
     currentAccounts,
-    currentLastFill,
+    null,
     currentStats,
-    response?.maxAccounts || currentMaxAccounts
+    response?.maxAccounts || currentMaxAccounts,
+    currentEnabled
   );
   updateStatusWithConnectError(response);
 }
+
+function refreshStatus() {
+  chrome.runtime.sendMessage({ type: 'get-status' }, (response) => {
+    if (chrome.runtime.lastError) {
+      updateUI([], null, null);
+      return;
+    }
+
+    updateUI(
+      response.accounts || [],
+      response.lastFill || null,
+      response.stats || null,
+      response.maxAccounts || MAX_CONNECTED_ACCOUNTS,
+      response.enabled
+    );
+  });
+}
+
+chrome.storage.onChanged.addListener((changes) => {
+  if (
+    changes.lastFill ||
+    changes.lifetime_stats ||
+    changes.connected_accounts ||
+    changes.extension_enabled
+  ) {
+    refreshStatus();
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    refreshStatus();
+  }
+});
+
+window.addEventListener('focus', refreshStatus);
+
+refreshStatus();
 
 connectGoogleBtn.addEventListener('click', () => {
   connectGoogleBtn.textContent = 'Connecting...';
   connectGoogleBtn.disabled = true;
 
   chrome.runtime.sendMessage({ type: 'connect-google' }, (response) => {
-    connectGoogleBtn.disabled = false;
     handleConnectResponse(response);
   });
 });
@@ -222,23 +403,82 @@ connectMicrosoftBtn.addEventListener('click', () => {
   connectMicrosoftBtn.disabled = true;
 
   chrome.runtime.sendMessage({ type: 'connect-microsoft' }, (response) => {
-    connectMicrosoftBtn.disabled = false;
     handleConnectResponse(response);
   });
 });
 
-disconnectBtn.addEventListener('click', () => {
-  disconnectBtn.disabled = true;
+toggleManageBtn.addEventListener('click', () => {
+  managingAccounts = !managingAccounts;
+  renderAccounts(currentAccounts);
+  toggleManageBtn.textContent = managingAccounts ? 'Done managing' : 'Manage inboxes';
+  settingsMenu.classList.add('hidden');
+});
 
-  chrome.runtime.sendMessage({ type: 'disconnect-gmail' }, (response) => {
-    disconnectBtn.disabled = false;
+disconnectAllBtn.addEventListener('click', () => {
+  chrome.runtime.sendMessage({ type: 'disconnect-inboxes' }, (response) => {
+    settingsMenu.classList.add('hidden');
 
     if (response?.success) {
-      updateUI([], null, currentStats, currentMaxAccounts);
+      updateUI([], null, currentStats, currentMaxAccounts, currentEnabled);
+      showToast('All inboxes disconnected');
       return;
     }
 
-    updateUI(currentAccounts, currentLastFill, currentStats, currentMaxAccounts);
-    statusText.textContent = 'Disconnect failed. Try again.';
+    updateUI(currentAccounts, currentLastFill, currentStats, currentMaxAccounts, currentEnabled);
+    showToast('Disconnect failed');
   });
 });
+
+themeToggle.addEventListener('click', toggleTheme);
+
+enabledToggle.addEventListener('click', () => {
+  const nextEnabled = !currentEnabled;
+  enabledToggle.disabled = true;
+
+  chrome.runtime.sendMessage({ type: 'set-enabled', enabled: nextEnabled }, (response) => {
+    enabledToggle.disabled = false;
+
+    if (chrome.runtime.lastError || !response?.success) {
+      return;
+    }
+
+    updateUI(
+      currentAccounts,
+      currentLastFill,
+      currentStats,
+      currentMaxAccounts,
+      response.enabled
+    );
+    showToast(response.enabled ? 'Autofill on' : 'Autofill off');
+  });
+});
+
+settingsBtn.addEventListener('click', () => {
+  settingsMenu.classList.toggle('hidden');
+});
+
+revealCodeBtn.addEventListener('click', () => {
+  if (!currentLastFill?.fullCode) return;
+  revealLastFillCode = !revealLastFillCode;
+  renderLastFillCode();
+});
+
+copyCodeBtn.addEventListener('click', async () => {
+  if (!currentLastFill?.fullCode) return;
+
+  try {
+    await navigator.clipboard.writeText(currentLastFill.fullCode);
+    showToast('Code copied');
+  } catch {
+    showToast('Could not copy code');
+  }
+});
+
+document.addEventListener('click', (event) => {
+  if (!settingsMenu.classList.contains('hidden') && !settingsMenu.parentElement.contains(event.target)) {
+    settingsMenu.classList.add('hidden');
+  }
+});
+
+hydrateTheme();
+hydrateEmptyStateIndex();
