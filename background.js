@@ -1,10 +1,11 @@
-// OTP Filler — Background Service Worker
+// Codefill — Background Service Worker
 // Inbox OAuth + API polling + email parsing + message routing
 
 // ============================================================
 // CONFIG
 // ============================================================
 const GOOGLE_CLIENT_ID = '52425761794-hscs6mnmcl10lt132qr62520ob07sc6c.apps.googleusercontent.com';
+const GOOGLE_CLIENT_SECRET = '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';
 const GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
   'https://www.googleapis.com/auth/userinfo.email'
@@ -25,6 +26,9 @@ const MICROSOFT_TOKEN_URL = 'https://login.microsoftonline.com/common/oauth2/v2.
 const MICROSOFT_GRAPH_API = 'https://graph.microsoft.com/v1.0';
 const CONNECTED_ACCOUNTS_STORAGE_KEY = 'connected_accounts';
 const LEGACY_GMAIL_STORAGE_KEY = 'gmail_accounts';
+const TOKEN_VAULT_DB_NAME = 'codefill_token_vault';
+const TOKEN_VAULT_STORE_NAME = 'crypto_keys';
+const TOKEN_VAULT_KEY_ID = 'account_token_key';
 const OTP_KEYWORDS = [
   'verification code', 'login code', 'security code', 'temporary code',
   'one-time code', 'passcode', 'confirmation code', 'verification',
@@ -120,10 +124,12 @@ const REFRESH_FAILURE_WINDOW_MS = 30 * 60 * 1000; // Reset failure counter after
 const activePorts = new Map(); // tabId -> port
 const pollTimers = new Map();  // tabId -> timeoutId
 const pollStates = new Map();  // tabId -> poll session data
+const pendingFillResults = new Map(); // tabId -> last delivered OTP candidate awaiting page confirmation
 const refreshPromises = new Map(); // accountKey -> refresh promise
 const refreshFailureCounts = new Map(); // accountKey -> { count, firstFailure }
 let authFlowPromise = null;
 let authSuppressedUntil = 0;
+let tokenVaultKeyPromise = null;
 
 function isAuthCancellationError(error) {
   const message = error?.message || '';
@@ -154,6 +160,105 @@ async function setExtensionEnabled(enabled) {
   return Boolean(enabled);
 }
 
+function idbRequest(request) {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('IndexedDB request failed'));
+  });
+}
+
+function openTokenVaultDb() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(TOKEN_VAULT_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(TOKEN_VAULT_STORE_NAME)) {
+        db.createObjectStore(TOKEN_VAULT_STORE_NAME);
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('Failed to open token vault'));
+  });
+}
+
+async function getTokenVaultKey() {
+  if (!tokenVaultKeyPromise) {
+    tokenVaultKeyPromise = (async () => {
+      const db = await openTokenVaultDb();
+      try {
+        const readTx = db.transaction(TOKEN_VAULT_STORE_NAME, 'readonly');
+        const store = readTx.objectStore(TOKEN_VAULT_STORE_NAME);
+        let key = await idbRequest(store.get(TOKEN_VAULT_KEY_ID));
+
+        if (!key) {
+          key = await crypto.subtle.generateKey(
+            { name: 'AES-GCM', length: 256 },
+            false,
+            ['encrypt', 'decrypt']
+          );
+          const writeTx = db.transaction(TOKEN_VAULT_STORE_NAME, 'readwrite');
+          await idbRequest(writeTx.objectStore(TOKEN_VAULT_STORE_NAME).put(key, TOKEN_VAULT_KEY_ID));
+        }
+
+        return key;
+      } finally {
+        db.close();
+      }
+    })().catch((error) => {
+      tokenVaultKeyPromise = null;
+      throw error;
+    });
+  }
+
+  return tokenVaultKeyPromise;
+}
+
+function bytesToBase64Url(bytes) {
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+function base64UrlToBytes(value) {
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4 || 4)) % 4);
+  return Uint8Array.from(atob(padded), (char) => char.charCodeAt(0));
+}
+
+async function encryptStoredSecret(secret) {
+  if (!secret) return null;
+
+  const key = await getTokenVaultKey();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const payload = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    key,
+    new TextEncoder().encode(secret)
+  );
+
+  return {
+    v: 1,
+    iv: bytesToBase64Url(iv),
+    data: bytesToBase64Url(new Uint8Array(payload))
+  };
+}
+
+async function decryptStoredSecret(payload) {
+  if (!payload || typeof payload !== 'object' || !payload.iv || !payload.data) {
+    return '';
+  }
+
+  const key = await getTokenVaultKey();
+  const decrypted = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: base64UrlToBytes(payload.iv) },
+    key,
+    base64UrlToBytes(payload.data)
+  );
+
+  return new TextDecoder().decode(decrypted);
+}
+
 // ============================================================
 // OAUTH
 // ============================================================
@@ -172,11 +277,16 @@ async function getConnectedAccounts() {
           ? sessionData[LEGACY_GMAIL_STORAGE_KEY]
           : [];
 
-  const normalizedAccounts = storedAccounts
-    .map(normalizeStoredAccount)
-    .filter(Boolean);
+  const resolvedAccounts = await Promise.all(storedAccounts.map(resolveStoredAccount));
+  const normalizedAccounts = resolvedAccounts.filter(Boolean);
+  const needsMigration = storedAccounts.some((account) =>
+    Boolean(getAccountAccessToken(account))
+      || Boolean(account?.refreshToken)
+      || (!account?.accessTokenEncrypted && !account?.tokenEncrypted)
+      || (account?.refreshToken && !account?.refreshTokenEncrypted)
+  );
 
-  if (!localData[CONNECTED_ACCOUNTS_STORAGE_KEY] && normalizedAccounts.length) {
+  if ((!localData[CONNECTED_ACCOUNTS_STORAGE_KEY] && normalizedAccounts.length) || (needsMigration && normalizedAccounts.length)) {
     await saveConnectedAccounts(normalizedAccounts);
     await Promise.all([
       chrome.storage.local.remove(LEGACY_GMAIL_STORAGE_KEY),
@@ -188,7 +298,8 @@ async function getConnectedAccounts() {
 }
 
 async function saveConnectedAccounts(accounts) {
-  await chrome.storage.local.set({ [CONNECTED_ACCOUNTS_STORAGE_KEY]: accounts });
+  const serializedAccounts = (await Promise.all(accounts.map(serializeAccountForStorage))).filter(Boolean);
+  await chrome.storage.local.set({ [CONNECTED_ACCOUNTS_STORAGE_KEY]: serializedAccounts });
   await Promise.all([
     chrome.storage.local.remove(LEGACY_GMAIL_STORAGE_KEY),
     chrome.storage.session.remove([CONNECTED_ACCOUNTS_STORAGE_KEY, LEGACY_GMAIL_STORAGE_KEY])
@@ -230,6 +341,50 @@ function normalizeStoredAccount(account) {
     refreshToken,
     expiresAt: Number.isFinite(account.expiresAt) ? account.expiresAt : 0,
     connectedAt: Number.isFinite(account.connectedAt) ? account.connectedAt : Date.now()
+  };
+}
+
+async function resolveStoredAccount(account) {
+  if (!account?.email) return null;
+
+  let accessToken = getAccountAccessToken(account);
+  let refreshToken = typeof account.refreshToken === 'string' && account.refreshToken
+    ? account.refreshToken
+    : '';
+
+  try {
+    if (!accessToken && (account.accessTokenEncrypted || account.tokenEncrypted)) {
+      accessToken = await decryptStoredSecret(account.accessTokenEncrypted || account.tokenEncrypted);
+    }
+    if (!refreshToken && account.refreshTokenEncrypted) {
+      refreshToken = await decryptStoredSecret(account.refreshTokenEncrypted);
+    }
+  } catch {
+    return null;
+  }
+
+  return normalizeStoredAccount({
+    ...account,
+    accessToken,
+    token: accessToken,
+    refreshToken
+  });
+}
+
+async function serializeAccountForStorage(account) {
+  const normalizedAccount = normalizeStoredAccount(account);
+  if (!normalizedAccount) return null;
+
+  return {
+    provider: normalizedAccount.provider,
+    email: normalizedAccount.email,
+    displayName: normalizedAccount.displayName,
+    accessTokenEncrypted: await encryptStoredSecret(normalizedAccount.accessToken),
+    refreshTokenEncrypted: normalizedAccount.refreshToken
+      ? await encryptStoredSecret(normalizedAccount.refreshToken)
+      : null,
+    expiresAt: normalizedAccount.expiresAt,
+    connectedAt: normalizedAccount.connectedAt
   };
 }
 
@@ -378,6 +533,7 @@ async function exchangeOAuthCode(tokenUrl, bodyParams) {
 async function exchangeGoogleAuthCode(code, verifier) {
   return exchangeOAuthCode(GOOGLE_TOKEN_URL, {
     client_id: GOOGLE_CLIENT_ID,
+    client_secret: GOOGLE_CLIENT_SECRET,
     grant_type: 'authorization_code',
     code,
     redirect_uri: REDIRECT_URL,
@@ -399,6 +555,7 @@ async function exchangeMicrosoftAuthCode(code, verifier) {
 async function refreshGoogleAccessToken(refreshToken) {
   return exchangeOAuthCode(GOOGLE_TOKEN_URL, {
     client_id: GOOGLE_CLIENT_ID,
+    client_secret: GOOGLE_CLIENT_SECRET,
     grant_type: 'refresh_token',
     refresh_token: refreshToken
   });
@@ -1519,6 +1676,29 @@ function createEmptyStats() {
   };
 }
 
+function buildLastCodeRecord({
+  fullCode = null,
+  sender = '',
+  provider = PROVIDER_GOOGLE,
+  accountEmail = '',
+  time = Date.now(),
+  status = 'pending',
+  verificationLink = null,
+  statsSnapshot = null
+} = {}) {
+  return {
+    fullCode,
+    code: fullCode ? fullCode.substring(0, 2) + '****' : null,
+    sender,
+    provider,
+    accountEmail,
+    time,
+    status,
+    verificationLink,
+    statsSnapshot
+  };
+}
+
 function sanitizeStats(rawStats) {
   const base = createEmptyStats();
   if (!rawStats || typeof rawStats !== 'object') {
@@ -1629,6 +1809,7 @@ async function startPolling(tabId, fieldTimestamp, pageContext = {}) {
     return;
   }
 
+  pendingFillResults.delete(tabId);
   createPollState(tabId, fieldTimestamp, pageContext);
   await persistPollState(tabId);
   pollLoop(tabId, 0);
@@ -1697,11 +1878,6 @@ async function pollLoop(tabId, retryCount) {
           candidate
         });
 
-        console.log(
-          '[OTP Filler BG] Candidate:',
-          candidate ? `${candidate.codeScore}/${candidate.siteScore}/${candidate.verificationScore}/${candidate.totalScore}` : 'none'
-        );
-
         if (candidate && !failedCodes.has(candidate.code)) {
           candidates.push(candidate);
         }
@@ -1755,18 +1931,23 @@ async function pollLoop(tabId, retryCount) {
         sender: bestCandidate.sender
       }).catch(() => {});
 
-      const stats = await recordSuccessfulFill();
-      await chrome.storage.session.set({
-        lastFill: {
+      pendingFillResults.set(tabId, {
+        fullCode: bestCandidate.code,
+        sender: bestCandidate.sender,
+        provider: bestCandidate.provider,
+        accountEmail: bestCandidate.accountEmail,
+        deliveredAt: Date.now()
+      });
+
+      chrome.storage.session.set({
+        lastFill: buildLastCodeRecord({
           fullCode: bestCandidate.code,
-          code: bestCandidate.code.substring(0, 2) + '****',
           sender: bestCandidate.sender,
           provider: bestCandidate.provider,
           accountEmail: bestCandidate.accountEmail,
-          time: Date.now(),
-          statsSnapshot: stats
-        }
-      });
+          status: 'pending'
+        })
+      }).catch(() => {});
 
       stopPolling(tabId);
       return;
@@ -1830,7 +2011,6 @@ chrome.runtime.onConnect.addListener((port) => {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'otp-field-found') {
     const tabId = sender.tab?.id;
-    console.log('[OTP Filler BG] otp-field-found from tab:', tabId, 'url:', sender.tab?.url, 'upgrade:', message.isUpgrade);
     if (!tabId) return;
     const pageContext = message.pageContext || {
       url: sender.tab?.url || '',
@@ -1854,7 +2034,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       // If this is an upgrade (better OTP field found), restart polling with fresh timestamp
       if (message.isUpgrade && pollTimers.has(tabId)) {
-        console.log('[OTP Filler BG] Upgrade detected, restarting poll for tab', tabId);
         stopPolling(tabId);
         startPolling(tabId, message.timestamp || Date.now(), pageContext);
         sendResponse({ status: 'polling_restarted' });
@@ -1863,12 +2042,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       // Don't start duplicate polls
       if (pollTimers.has(tabId)) {
-        console.log('[OTP Filler BG] Already polling for tab', tabId);
         sendResponse({ status: 'already_polling' });
         return;
       }
 
-      console.log('[OTP Filler BG] Starting poll for tab', tabId);
       startPolling(tabId, message.timestamp || Date.now(), pageContext);
       sendResponse({ status: 'polling_started' });
     });
@@ -1907,6 +2084,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         pollTimers.delete(tabId);
       }
       existingState.failedCodes.add(failedCode);
+      pendingFillResults.delete(tabId);
       existingState.fieldTimestamp = Date.now();
       existingState.pageContext = pageContext;
       existingState.startTime = Date.now();
@@ -1918,8 +2096,62 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     stopPolling(tabId);
+    pendingFillResults.delete(tabId);
     startPolling(tabId, Date.now(), pageContext);
     sendResponse({ status: 'retry_started' });
+    return true;
+  }
+
+  if (message.type === 'otp-fill-result') {
+    const tabId = sender.tab?.id;
+    if (!tabId) {
+      sendResponse({ success: false });
+      return false;
+    }
+
+    const pending = pendingFillResults.get(tabId);
+    if (!pending) {
+      sendResponse({ success: false, reason: 'no_pending_fill' });
+      return false;
+    }
+
+    const deliveredRecently = (Date.now() - pending.deliveredAt) <= 10 * 60 * 1000;
+    const matchesCode = !message.code || message.code === pending.fullCode;
+    if (!deliveredRecently || !matchesCode) {
+      sendResponse({ success: false, reason: 'stale_or_mismatch' });
+      return false;
+    }
+
+    if (!message.success) {
+      chrome.storage.session.set({
+        lastFill: buildLastCodeRecord({
+          fullCode: pending.fullCode,
+          sender: pending.sender,
+          provider: pending.provider,
+          accountEmail: pending.accountEmail,
+          status: message.reason === 'manual_required' ? 'manual_required' : 'failed'
+        })
+      }).catch(() => {});
+      sendResponse({ success: true, status: 'manual_required' });
+      return false;
+    }
+
+    pendingFillResults.delete(tabId);
+    recordSuccessfulFill().then(async (stats) => {
+      await chrome.storage.session.set({
+        lastFill: buildLastCodeRecord({
+          fullCode: pending.fullCode,
+          sender: pending.sender,
+          provider: pending.provider,
+          accountEmail: pending.accountEmail,
+          status: 'filled',
+          statsSnapshot: stats
+        })
+      });
+      sendResponse({ success: true });
+    }).catch(() => {
+      sendResponse({ success: false, reason: 'record_failed' });
+    });
     return true;
   }
 

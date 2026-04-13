@@ -1,5 +1,6 @@
 {
   "manifest_version": 3,
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArK+IFfWqDXFAA7gAdMQsHF3FBy8FH4DN/Xbi82MlCTxO+KGaNqQY9+9+DtkLpUYDc3pPio4wxmzomcZ6GhrTyiCeA+/1zRW72KsXIseWCo5tTn+StZFTljx8+lV3G7yd1tM6LDoRAW5p5GLUZoiirhCTDi2AdWhvgjPID2LOMBqF/BAiaIi3jO6X3yJDT/LWLDYYxQSJ1bo9PAsO5FLyf3XzTVaaHRHQXLePWNxaJ802qq7Uh1ujZtV1X9daEemZEy2gjkUsv9OdIxEpw3U5A/+HO3mLeHwr8AOatFNZ8ycv6FAAh8WXMw3F/aIMUlYRjj790e9vK4Mj+0K2j9tnJwIDAQAB",
   "name": "Codefill",
   "version": "0.1.1",
   "description": "Zero-click email verification code autofill. Watches your Gmail and Outlook for OTP codes and verification links, fills them automatically.",

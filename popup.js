@@ -1,4 +1,4 @@
-// OTP Filler — Popup Script
+// Codefill — Popup Script
 
 const statusText = document.getElementById('statusText');
 const heroTitle = document.getElementById('heroTitle');
@@ -43,8 +43,8 @@ const RECENT_FILL_WINDOW_MS = 30 * 60 * 1000;
 const EMPTY_LAST_FILL_MESSAGES = [
   'Waiting for the next verification code.',
   'Nothing recent yet. Link an inbox and trigger a verification flow.',
-  'The next code will show up here when a fill happens.',
-  'No recent fill. Open a sign-in flow and this panel will update.'
+  'The next code will show up here when a sign-in flow starts.',
+  'No recent code. Open a sign-in flow and this panel will update.'
 ];
 const EMPTY_LAST_FILL_NO_ACCOUNT_MESSAGES = [
   'Link a Gmail or Microsoft inbox to start catching verification codes.',
@@ -99,6 +99,15 @@ function getDisplayCode(lastFill) {
 
   const visiblePrefix = lastFill.fullCode.slice(0, Math.min(2, lastFill.fullCode.length));
   return `${visiblePrefix}***`;
+}
+
+function getLastCodeStatusText(lastFill) {
+  if (!lastFill) return '';
+  if (lastFill.status === 'manual_required') return 'Code copied. Paste it into the page.';
+  if (lastFill.status === 'pending') return 'Code found. Trying to fill it now.';
+  if (lastFill.status === 'filled') return '';
+  if (lastFill.status === 'failed') return 'Code found, but autofill was blocked on the page.';
+  return '';
 }
 
 function renderLastFillCode() {
@@ -324,9 +333,14 @@ function updateUI(accounts, lastFill, stats, maxAccounts = MAX_CONNECTED_ACCOUNT
     lastFillSource.classList.remove('hidden');
     lastFillEmpty.classList.add('hidden');
     renderLastFillCode();
-    lastFillSource.textContent = lastFill.accountEmail
-      ? `${lastFill.sender} · ${lastFill.accountEmail}`
-      : `${lastFill.sender}`;
+    const statusText = getLastCodeStatusText(lastFill);
+    const sourceBits = [];
+    if (lastFill.sender) sourceBits.push(lastFill.sender);
+    if (lastFill.accountEmail) sourceBits.push(lastFill.accountEmail);
+    const sourceLine = sourceBits.join(' · ');
+    lastFillSource.textContent = statusText
+      ? [sourceLine, statusText].filter(Boolean).join(' — ')
+      : sourceLine;
     stopEmptyStateTyping();
   } else {
     lastFillBox.classList.remove('hidden');

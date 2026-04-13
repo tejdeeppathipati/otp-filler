@@ -186,6 +186,7 @@
       <h2>How is data processed?</h2>
       <p>When a verification code input or magic-link page is detected on a website:</p>
       <ul>
+        <li>Codefill reads the current page URL, title, nearby form labels, and limited page text needed to decide whether a verification flow is active and which email is the best match.</li>
         <li>Codefill checks your connected inboxes for recent messages.</li>
         <li>It scans the email subject and body locally for verification codes or links.</li>
         <li>If a likely match is found, it fills the current page or opens the verification link.</li>
@@ -207,6 +208,9 @@
       </ul>
       <p>The marketing website also loads Google Fonts for typography. No analytics, tracking pixels, or advertising networks are used.</p>
 
+      <h2>Google API Limited Use disclosure</h2>
+      <p>Codefill's use and transfer to any other app of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noreferrer">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+
       <h2>Data sharing</h2>
       <p>Codefill does <strong>not</strong> share, sell, or transfer user email data to third parties.</p>
 
@@ -214,8 +218,8 @@
       <ul>
         <li><strong>identity</strong> &mdash; Required for OAuth sign-in with Google and Microsoft.</li>
         <li><strong>storage</strong> &mdash; Used to store connected account metadata and local usage stats.</li>
-        <li><strong>clipboardWrite / clipboardRead</strong> &mdash; Used as a fallback on sites that block direct autofill.</li>
-        <li><strong>Host permissions</strong> &mdash; Required to call <code>googleapis.com</code> and <code>graph.microsoft.com</code>.</li>
+        <li><strong>clipboardWrite</strong> &mdash; Used as a fallback on sites that block direct autofill.</li>
+        <li><strong>Host permissions</strong> &mdash; Required to call Google OAuth, Gmail, Microsoft identity, and Microsoft Graph endpoints.</li>
       </ul>
 
       <h2>Data retention</h2>

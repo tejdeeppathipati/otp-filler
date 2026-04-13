@@ -4,19 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Codefill — Verification codes, filled before you switch tabs</title>
-  <meta name="description" content="Codefill is a free browser extension that auto-fills verification codes and magic links from your Gmail and Outlook inbox. Zero-click OTP autofill for Chrome, Firefox, Safari, and Edge.">
+  <meta name="description" content="Codefill is a free browser extension that auto-fills verification codes and verification links from your Google and Microsoft inboxes. Zero-click autofill for Chrome, Edge, and other Chromium browsers.">
   <meta name="keywords" content="OTP autofill, verification code filler, email code autofill, two-factor authentication, 2FA autofill, magic link, Gmail OTP, Outlook verification code, Chrome extension, browser extension, zero-click verification, codefill">
 
   <!-- Open Graph -->
   <meta property="og:title" content="Codefill — Verification codes, filled before you switch tabs">
-  <meta property="og:description" content="Free browser extension that auto-fills verification codes and magic links from Gmail and Outlook. Zero-click. Works with split boxes, single fields, and verification links.">
+  <meta property="og:description" content="Free browser extension that auto-fills verification codes and verification links from Google and Microsoft inboxes. Zero-click. Works with split boxes, single fields, and magic-link flows.">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Codefill">
 
   <!-- Twitter -->
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Codefill — Zero-click verification code autofill">
-  <meta name="twitter:description" content="Browser extension that watches Gmail and Outlook for OTP codes and fills them automatically. Free, private, no server.">
+  <meta name="twitter:description" content="Browser extension that watches Google and Microsoft inboxes for verification codes and fills them automatically. Free, private, and local-first.">
 
   <!-- Canonical -->
   <link rel="canonical" href="https://codefill.dev">
@@ -32,9 +32,9 @@
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "Codefill",
-    "description": "Zero-click email verification code autofill. Watches Gmail and Outlook for OTP codes and magic links, fills them automatically.",
+    "description": "Zero-click email verification code autofill. Watches Google and Microsoft inboxes for verification codes and verification links, then fills them automatically.",
     "applicationCategory": "BrowserApplication",
-    "operatingSystem": "Chrome, Firefox, Safari, Edge",
+    "operatingSystem": "Chrome, Edge, Chromium",
     "offers": {
       "@type": "Offer",
       "price": "0",
@@ -523,7 +523,7 @@
     <div class="hero">
       <div class="hero-text">
         <h1>Verification codes, filled <span class="subtle">before you switch tabs.</span></h1>
-        <p class="hero-sub">Browser extension that watches your Gmail and Outlook for OTP codes and verification links, then fills them on whatever site is asking.</p>
+        <p class="hero-sub">Browser extension that watches your Google and Microsoft inboxes for verification codes and verification links, then fills them on whatever site is asking.</p>
         <div class="hero-tags">
           <span class="hero-tag">Zero-click</span>
           <span class="hero-tag">Split boxes</span>
@@ -538,16 +538,16 @@
           <div class="browser-icon" title="Chrome">
             <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="#1c1917" stroke-width="1.2"/><circle cx="12" cy="12" r="4" stroke="#1c1917" stroke-width="1.2"/><line x1="12" y1="2" x2="12" y2="8" stroke="#1c1917" stroke-width="1.2"/><line x1="3.5" y1="17" x2="8.5" y2="14" stroke="#1c1917" stroke-width="1.2"/><line x1="20.5" y1="17" x2="15.5" y2="14" stroke="#1c1917" stroke-width="1.2"/></svg>
           </div>
-          <div class="browser-icon" title="Firefox">
+          <div class="browser-icon" title="Edge">
             <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#1c1917" stroke-width="1.2"/><path d="M16 8c-1-2-3-2.5-4.5-2.5S8 6.5 7.5 8c-.5 1.5 0 3.5 1 4.5s3.5 2 5 1.5c1.5-.5 3-2 3-4S17 10 16 8z" stroke="#1c1917" stroke-width="1.2"/></svg>
           </div>
           <div class="browser-icon soon" title="Safari — coming soon">
             <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#1c1917" stroke-width="1.2"/><polygon points="16,8 10,10 8,16 14,14" stroke="#1c1917" stroke-width="1.2" fill="none"/></svg>
           </div>
-          <div class="browser-icon soon" title="Edge — coming soon">
+          <div class="browser-icon" title="Chromium browsers">
             <svg viewBox="0 0 24 24" fill="none"><path d="M3 12c0-5 4-9 9-9s9 4 9 9" stroke="#1c1917" stroke-width="1.2"/><path d="M21 12c0 3-2 6-5.5 6-3 0-5.5-2-5.5-4.5s2-4.5 5-4.5c1.5 0 3 .5 4 1.5" stroke="#1c1917" stroke-width="1.2"/></svg>
           </div>
-          <span class="browser-label">Chrome &amp; Firefox now, more coming</span>
+          <span class="browser-label">Chrome, Edge, and other Chromium browsers now</span>
         </div>
       </div>
 
@@ -618,7 +618,7 @@
         <div class="how-item">
           <div class="how-num">3</div>
           <h3>Code arrives, gets filled</h3>
-          <p>We poll your recent emails, match by sender and site, extract the code or verification link, and fill it. Done before you switch tabs.</p>
+          <p>We poll your recent emails during an active verification flow, match by sender and site, extract the code or verification link, and fill it. Done before you switch tabs.</p>
         </div>
       </div>
     </div>
@@ -639,7 +639,7 @@
         <div class="feature">
           <span class="feature-tag tag-new">New</span>
           <h3>Verification links</h3>
-          <p>Detects magic link and "check your email" pages. Finds the verification URL in the email and surfaces a one-tap open button.</p>
+          <p>Detects magic-link and "check your email" pages. Finds the verification URL in the email and opens it automatically when confidence is high, with manual fallback when it is not.</p>
         </div>
         <div class="feature">
           <h3>Smart email matching</h3>
@@ -650,8 +650,8 @@
           <p>Resets React's internal value trackers, uses native input setters, dispatches synthetic events. Works with React, Vue, Angular, and Knockout.</p>
         </div>
         <div class="feature">
-          <h3>Event-driven, not polling</h3>
-          <p>Only activates when a verification field appears on the page. No background polling, no battery drain, no idle network requests.</p>
+          <h3>On-demand polling</h3>
+          <p>Only polls inboxes during an active verification flow. No always-on background inbox polling and no idle network requests when you are not signing in.</p>
         </div>
       </div>
     </div>
@@ -668,13 +668,13 @@
         </div>
         <div class="coming-item">
           <span class="coming-tag">Planned</span>
-          <h3>Safari + Edge</h3>
-          <p>Bring the same zero-click autofill experience to every major browser.</p>
+          <h3>Safari + Firefox</h3>
+          <p>Bring the same zero-click autofill experience beyond Chromium browsers.</p>
         </div>
         <div class="coming-item">
           <span class="coming-tag">Planned</span>
-          <h3>Auto-click verify</h3>
-          <p>After filling the code, automatically click the submit or verify button to complete the flow hands-free.</p>
+          <h3>Better post-fill submit support</h3>
+          <p>Improve automatic continue and submit behavior on the sites that still block synthetic clicks today.</p>
         </div>
       </div>
     </div>
@@ -690,15 +690,15 @@
         </div>
         <div class="priv-item">
           <strong>Read-only access</strong>
-          <span>Uses gmail.readonly and Mail.Read scopes. Cannot send, delete, or modify any of your emails.</span>
+          <span>Uses Gmail read-only and Microsoft Mail.Read scopes. Cannot send, delete, or modify any of your emails.</span>
         </div>
         <div class="priv-item">
           <strong>Zero analytics</strong>
-          <span>No tracking, no telemetry, no third-party scripts. Nothing phones home. Ever.</span>
+          <span>No extension telemetry, no tracking pixels, and no advertising SDKs. The marketing site uses Google Fonts only.</span>
         </div>
         <div class="priv-item">
           <strong>Local-only storage</strong>
-          <span>All data stays in your browser's local storage. No external servers, no cloud sync, no remote databases.</span>
+          <span>Account metadata, encrypted refresh tokens, and local usage stats stay in browser storage on your device. No Codefill server stores your inbox data.</span>
         </div>
       </div>
     </div>
@@ -744,7 +744,7 @@
             <svg width="24" height="24" viewBox="0 0 28 28" fill="none"><rect width="28" height="28" rx="7" fill="#1c1917"/><path d="M8.5 14.5l3.5 3.5 7.5-8" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
             <span>Codefill</span>
           </div>
-          <p class="footer-tagline">Zero-click email verification code autofill. Available on Chrome and Firefox, with Safari and Edge coming soon.</p>
+          <p class="footer-tagline">Zero-click email verification code autofill. Available on Chrome, Edge, and other Chromium browsers. Safari and Firefox are next.</p>
         </div>
         <div class="footer-col">
           <h4>Product</h4>
@@ -762,9 +762,10 @@
         <div class="footer-col">
           <h4>Browsers</h4>
           <a href="#">Chrome</a>
-          <a href="#">Firefox</a>
+          <a href="#">Edge</a>
+          <a href="#">Chromium browsers</a>
           <a class="soon" href="#">Safari (soon)</a>
-          <a class="soon" href="#">Edge (soon)</a>
+          <a class="soon" href="#">Firefox (soon)</a>
         </div>
       </div>
       <div class="footer-bottom">

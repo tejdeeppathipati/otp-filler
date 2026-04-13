@@ -1,4 +1,4 @@
-// OTP Filler — Content Script
+// Codefill — Content Script
 // OTP field detection, input filling, toast notification, port keepalive
 
 (() => {
@@ -95,6 +95,8 @@
   let lastOpenedVerificationLinkAt = 0;
   let lastAuthNoticeKey = '';
   let lastAuthNoticeAt = 0;
+  let lastReportedFillKey = '';
+  let lastReportedFillAt = 0;
 
   function isRecoverableRuntimeError(error) {
     const message = error?.message || '';
@@ -120,13 +122,13 @@
     try {
       return Promise.resolve(chrome.runtime.sendMessage(message)).catch((error) => {
         if (!markRuntimeInvalidated(error)) {
-          console.error('[OTP Filler] sendMessage failed:', error.message);
+          console.error('[Codefill] sendMessage failed:', error.message);
         }
         return null;
       });
     } catch (error) {
       if (!markRuntimeInvalidated(error)) {
-        console.error('[OTP Filler] sendMessage threw:', error.message);
+        console.error('[Codefill] sendMessage threw:', error.message);
       }
       return Promise.resolve(null);
     }
@@ -166,6 +168,45 @@
       pendingManualRecovery.cleanup();
     }
     pendingManualRecovery = null;
+  }
+
+  function reportFillSuccess(code, sender) {
+    if (!code) return;
+
+    const key = `${code}::${sender || ''}::${location.href}`;
+    const now = Date.now();
+    if (lastReportedFillKey === key && (now - lastReportedFillAt) < 15000) {
+      return;
+    }
+
+    lastReportedFillKey = key;
+    lastReportedFillAt = now;
+    safeSendMessage({
+      type: 'otp-fill-result',
+      success: true,
+      code,
+      sender
+    });
+  }
+
+  function reportFillFailure(code, sender, reason = 'manual_required') {
+    if (!code) return;
+
+    const key = `failure::${code}::${sender || ''}::${location.href}::${reason}`;
+    const now = Date.now();
+    if (lastReportedFillKey === key && (now - lastReportedFillAt) < 15000) {
+      return;
+    }
+
+    lastReportedFillKey = key;
+    lastReportedFillAt = now;
+    safeSendMessage({
+      type: 'otp-fill-result',
+      success: false,
+      code,
+      sender,
+      reason
+    });
   }
 
   // ============================================================
@@ -281,7 +322,24 @@
   function isSingleCharacterInput(input) {
     const maxLen = Number.parseInt(input.maxLength, 10);
     const size = Number.parseInt(input.getAttribute('size') || '', 10);
-    return maxLen === 1 || size === 1;
+    if (maxLen === 1 || size === 1) return true;
+
+    // Detect visually narrow inputs (sites that use CSS width instead of maxLength)
+    const rect = input.getBoundingClientRect();
+    if (rect.width > 0 && rect.width <= 55 && rect.height > 0) {
+      // Check if there are multiple similar-width inputs nearby (segmented pattern)
+      const parent = input.parentElement?.parentElement || input.parentElement;
+      if (parent) {
+        const siblings = [...parent.querySelectorAll('input')].filter(inp => {
+          if (inp.type === 'hidden' || inp.disabled) return false;
+          const r = inp.getBoundingClientRect();
+          return r.width > 0 && r.width <= 55 && Math.abs(r.width - rect.width) < 10;
+        });
+        if (siblings.length >= 4) return true;
+      }
+    }
+
+    return false;
   }
 
   function getInputHintText(input) {
@@ -478,13 +536,21 @@
     first.focus();
 
     try {
-      const dt = new DataTransfer();
-      dt.setData('text/plain', code);
+      const clipboardData = {
+        getData(type) {
+          return type === 'text/plain' || type === 'text' ? code : '';
+        },
+        types: ['text/plain']
+      };
 
-      const pasteEvent = new ClipboardEvent('paste', {
+      const pasteEvent = new Event('paste', {
         bubbles: true,
         cancelable: true,
-        clipboardData: dt
+        composed: true
+      });
+      Object.defineProperty(pasteEvent, 'clipboardData', {
+        configurable: true,
+        value: clipboardData
       });
 
       first.dispatchEvent(pasteEvent);
@@ -492,6 +558,133 @@
     } catch (e) {
       return false;
     }
+  }
+
+  function isGreenhouseSecurityInput(input) {
+    return Boolean(
+      input?.dataset?.testId?.startsWith('security-input-')
+      || input?.closest?.('[data-provides="login-security-code"]')
+    );
+  }
+
+  async function tryGreenhouseSecurityCodeFill(inputs, code) {
+    const first = inputs[0];
+    if (!first) return false;
+
+    const targetCode = code.slice(0, inputs.length);
+    const chars = targetCode.split('');
+    first.focus();
+    first.select?.();
+
+    const previousValue = first.value;
+    setInputValue(first, targetCode);
+
+    const tracker = first._valueTracker;
+    if (tracker) {
+      tracker.setValue(previousValue);
+    }
+
+    try {
+      first.dispatchEvent(new InputEvent('beforeinput', {
+        inputType: 'insertFromPaste',
+        data: targetCode,
+        bubbles: true,
+        cancelable: true
+      }));
+    } catch {
+      // Ignore browsers that reject synthetic beforeinput construction.
+    }
+
+    first.dispatchEvent(new Event('input', { bubbles: true }));
+    first.dispatchEvent(new Event('change', { bubbles: true }));
+
+    await wait(120);
+    const freshAfterLongInput = await refindSegmentedInputs(inputs.length, 2) || inputs;
+    if (areSegmentedInputsFilled(freshAfterLongInput, targetCode.split(''))) {
+      return true;
+    }
+
+    const pasted = trySyntheticPaste([first], targetCode);
+    if (pasted) {
+      await wait(160);
+      const freshAfterPaste = await refindSegmentedInputs(inputs.length, 2) || inputs;
+      if (areSegmentedInputsFilled(freshAfterPaste, targetCode.split(''))) {
+        return true;
+      }
+    }
+
+    let currentInputs = await refindSegmentedInputs(inputs.length, 2) || inputs;
+    for (let i = 0; i < chars.length; i++) {
+      const activeCandidate = document.activeElement;
+      let box = isGreenhouseSecurityInput(activeCandidate)
+        ? activeCandidate
+        : currentInputs[i];
+
+      if (!box || !document.contains(box)) {
+        currentInputs = await refindSegmentedInputs(inputs.length, 2) || currentInputs;
+        box = currentInputs[i];
+      }
+
+      if (!box || !document.contains(box)) {
+        continue;
+      }
+
+      box.focus();
+      box.select?.();
+
+      const key = chars[i];
+      const lastValue = box.value;
+      const keyCode = /^\d$/.test(key)
+        ? `Digit${key}`
+        : /^[a-z]$/i.test(key)
+          ? `Key${key.toUpperCase()}`
+          : '';
+
+      box.dispatchEvent(new KeyboardEvent('keydown', {
+        key,
+        code: keyCode,
+        bubbles: true,
+        composed: true
+      }));
+
+      try {
+        box.dispatchEvent(new InputEvent('beforeinput', {
+          inputType: 'insertText',
+          data: key,
+          bubbles: true,
+          cancelable: true,
+          composed: true
+        }));
+      } catch {
+        // Ignore beforeinput construction failures.
+      }
+
+      setInputValue(box, key);
+      const tracker = box._valueTracker;
+      if (tracker) {
+        tracker.setValue(lastValue);
+      }
+
+      box.dispatchEvent(new InputEvent('input', {
+        inputType: 'insertText',
+        data: key,
+        bubbles: true,
+        composed: true
+      }));
+      box.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+      box.dispatchEvent(new KeyboardEvent('keyup', {
+        key,
+        code: keyCode,
+        bubbles: true,
+        composed: true
+      }));
+
+      await wait(45);
+      currentInputs = await refindSegmentedInputs(inputs.length, 1) || currentInputs;
+    }
+
+    const freshAfterKeyboard = await refindSegmentedInputs(inputs.length, 2) || currentInputs;
+    return areSegmentedInputsFilled(freshAfterKeyboard, chars);
   }
 
   // Strategy 2: _valueTracker reset + native setter, one box at a time.
@@ -526,13 +719,93 @@
     }
   }
 
-  // Strategy 3: Clipboard fallback — copy code, show toast.
+  // Strategy 3: Keyboard event simulation — type each character one at a time.
+  // Some React/Angular controlled inputs reject programmatic value setting but
+  // respond to InputEvent with inputType 'insertText'.
+  async function fillSegmentedViaKeyboard(inputs, code) {
+    const chars = code.split('').slice(0, inputs.length);
+    const inputCount = inputs.length;
+    let currentInputs = inputs;
+
+    for (let i = 0; i < chars.length; i++) {
+      let box = currentInputs[i];
+
+      if (!box || !document.contains(box)) {
+        const fresh = await refindSegmentedInputs(inputCount);
+        if (fresh) {
+          currentInputs = fresh;
+          box = currentInputs[i];
+        }
+        if (!box || !document.contains(box)) continue;
+      }
+
+      if (box.value === chars[i]) continue;
+
+      box.focus();
+
+      // Clear existing value
+      if (box.value) {
+        box.value = '';
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+
+      // Simulate real keyboard typing
+      const key = chars[i];
+      const keyCode = /^\d$/.test(key)
+        ? `Digit${key}`
+        : /^[a-z]$/i.test(key)
+          ? `Key${key.toUpperCase()}`
+          : '';
+
+      box.dispatchEvent(new KeyboardEvent('keydown', {
+        key,
+        code: keyCode,
+        bubbles: true
+      }));
+      box.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: key, bubbles: true, cancelable: true }));
+
+      // Set value via native setter
+      const lastValue = box.value;
+      const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      if (nativeSetter) {
+        nativeSetter.call(box, key);
+      } else {
+        box.value = key;
+      }
+
+      const tracker = box._valueTracker;
+      if (tracker) {
+        tracker.setValue(lastValue);
+      }
+
+      box.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: key, bubbles: true }));
+      box.dispatchEvent(new KeyboardEvent('keyup', {
+        key,
+        code: keyCode,
+        bubbles: true
+      }));
+      box.dispatchEvent(new Event('change', { bubbles: true }));
+
+      await wait(110);
+    }
+  }
+
+  // Strategy 4: Clipboard fallback — copy code and show a durable prompt near
+  // the OTP boxes so the user knows manual paste is required.
   async function clipboardFallback(inputs, code, sender) {
+    const anchor = inputs[0];
     try {
       await navigator.clipboard.writeText(code);
-      showToast(inputs[0], `${sender}: code copied — press Ctrl+V to paste`);
+      reportFillFailure(code, sender, 'manual_required');
+      if (anchor) {
+        showTooltip(anchor, 'Could not fill automatically. Code copied. Paste it into the boxes.');
+      }
       return true;
     } catch {
+      reportFillFailure(code, sender, 'manual_required');
+      if (anchor) {
+        showTooltip(anchor, `Could not fill automatically. Paste this code: ${code}`);
+      }
       return false;
     }
   }
@@ -702,6 +975,7 @@
 
       if (input.value === code) {
         clearManualRecovery();
+        reportFillSuccess(code, 'manual-recovery');
         maybeAutoSubmit(input);
         showToast(input, 'Code entered. Continuing…');
       }
@@ -729,6 +1003,7 @@
       const freshInputs = await refindSegmentedInputs(watchedInputs.length, 2) || watchedInputs;
       if (areSegmentedInputsFilled(freshInputs, chars)) {
         clearManualRecovery();
+        reportFillSuccess(chars.join(''), 'manual-recovery');
         maybeAutoSubmit(freshInputs[0]);
         showToast(freshInputs[0], 'Code entered. Continuing…');
       }
@@ -787,9 +1062,11 @@
       }
 
       watchForSingleInputRecovery(input, code);
+      reportFillFailure(code, 'manual-recovery', 'manual_required');
       showTooltip(input, 'Could not fill automatically. Code copied. Paste it here.');
       return false;
     } catch {
+      reportFillFailure(code, 'manual-recovery', 'manual_required');
       showTooltip(input, `Could not fill automatically. Paste this code: ${code}`);
       return false;
     }
@@ -830,8 +1107,24 @@
   // MESSAGE HANDLING
   // ============================================================
   chrome.runtime.onMessage.addListener((message) => {
-    if (message.type === 'otp-code' && otpField) {
-      fillCode(otpField, message.code, message.sender);
+    if (message.type === 'otp-code') {
+      // Re-scan if otpField was lost (DOM re-render, service worker restart)
+      if (!otpField || !document.contains(otpField)) {
+        scanForField();
+      }
+      if (otpField) {
+        fillCode(otpField, message.code, message.sender);
+      } else {
+        // Last resort: find any plausible input and try to fill it
+        const allInputs = [...document.querySelectorAll('input')];
+        const best = allInputs
+          .map(inp => ({ inp, score: scoreInput(inp) }))
+          .filter(x => x.score >= 20)
+          .sort((a, b) => b.score - a.score)[0];
+        if (best) {
+          fillCode(best.inp, message.code, message.sender);
+        }
+      }
     }
 
     if (message.type === 'verification-link') {
@@ -882,6 +1175,7 @@
     if (segmentedInputs && segmentedInputs.length > 1) {
       const chars = code.split('').slice(0, segmentedInputs.length);
       const backingInput = findBackingOtpInput(input, segmentedInputs, code);
+      const isGreenhouseWidget = segmentedInputs.every(isGreenhouseSecurityInput);
 
       if (backingInput) {
         fillBackingOtpInput(backingInput, code);
@@ -889,6 +1183,18 @@
 
       // Run the strategy cascade
       (async () => {
+        if (isGreenhouseWidget) {
+          const greenhouseFilled = await tryGreenhouseSecurityCodeFill(segmentedInputs, code);
+          if (greenhouseFilled) {
+            const freshGreenhouseInputs = await refindSegmentedInputs(segmentedInputs.length, 2) || segmentedInputs;
+            clearManualRecovery();
+            reportFillSuccess(chars.join(''), sender);
+            showToast(freshGreenhouseInputs[0], sender);
+            maybeAutoSubmit(freshGreenhouseInputs[0]);
+            return;
+          }
+        }
+
         // Strategy 1: Synthetic paste — let the component distribute
         const pasted = trySyntheticPaste(segmentedInputs, code);
 
@@ -896,11 +1202,12 @@
           await wait(150);
           // Re-query in case paste triggered re-render
           const freshAfterPaste = await refindSegmentedInputs(segmentedInputs.length, 2) || segmentedInputs;
-          if (areSegmentedInputsFilled(freshAfterPaste, chars)) {
-            clearManualRecovery();
-            showToast(freshAfterPaste[0], sender);
-            maybeAutoSubmit(freshAfterPaste[0]);
-            return;
+        if (areSegmentedInputsFilled(freshAfterPaste, chars)) {
+          clearManualRecovery();
+          reportFillSuccess(chars.join(''), sender);
+          showToast(freshAfterPaste[0], sender);
+          maybeAutoSubmit(freshAfterPaste[0]);
+          return;
           }
         }
 
@@ -911,18 +1218,31 @@
         const freshAfterFill = await refindSegmentedInputs(segmentedInputs.length, 2) || segmentedInputs;
         if (areSegmentedInputsFilled(freshAfterFill, chars)) {
           clearManualRecovery();
+          reportFillSuccess(chars.join(''), sender);
           showToast(freshAfterFill[0], sender);
           maybeAutoSubmit(freshAfterFill[0]);
           return;
         }
 
-        // Strategy 3: Copy to clipboard + toast
+        // Strategy 3: keyboard-style typing for OTP widgets that ignore plain
+        // setter-based updates but respond to real input semantics.
+        await fillSegmentedViaKeyboard(freshAfterFill, code);
+
+        await wait(140);
+        const freshAfterKeyboard = await refindSegmentedInputs(segmentedInputs.length, 2) || freshAfterFill;
+        if (areSegmentedInputsFilled(freshAfterKeyboard, chars)) {
+          clearManualRecovery();
+          reportFillSuccess(chars.join(''), sender);
+          showToast(freshAfterKeyboard[0], sender);
+          maybeAutoSubmit(freshAfterKeyboard[0]);
+          return;
+        }
+
+        // Strategy 4: Copy to clipboard + toast
         const copied = await clipboardFallback(segmentedInputs, code, sender);
 
         if (copied) {
           watchForSegmentedRecovery(segmentedInputs, chars);
-        } else {
-          showToast(segmentedInputs[0], `Your code: ${code}`);
         }
       })();
 
@@ -943,6 +1263,7 @@
       if (!document.contains(input)) return;
       if (input.value === code) {
         clearManualRecovery();
+        reportFillSuccess(code, sender);
         showToast(input, sender);
         maybeAutoSubmit(input);
         return;
@@ -1138,7 +1459,7 @@
     }).then(response => {
       if (!response) return;
     }).catch(err => {
-      console.error('[OTP Filler] Failed to reach background (magic link):', err.message);
+      console.error('[Codefill] Failed to reach background (magic link):', err.message);
     });
   }
 
@@ -1308,7 +1629,7 @@
     }).then(response => {
       if (!response) return;
     }).catch(err => {
-      console.error('[OTP Filler] Failed to reach background:', err.message);
+      console.error('[Codefill] Failed to reach background:', err.message);
     });
 
     if (score < HIGH_CONFIDENCE_FIELD_SCORE) {
