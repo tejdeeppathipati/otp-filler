@@ -512,9 +512,9 @@
         <span>Codefill</span>
       </div>
       <div class="nav-right">
-        <a href="features/" class="nav-link" data-scroll-target="features">Features</a>
-        <a href="how/" class="nav-link" data-scroll-target="how">How it works</a>
-        <a href="install/" class="nav-cta" data-scroll-target="install">Install</a>
+        <a href="#features" class="nav-link" data-scroll-target="features">Features</a>
+        <a href="#how" class="nav-link" data-scroll-target="how">How it works</a>
+        <a href="#install" class="nav-cta" data-scroll-target="install">Install</a>
       </div>
     </div>
   </nav>
@@ -531,7 +531,7 @@
           <span class="hero-tag">5 inboxes</span>
         </div>
         <div class="hero-actions">
-          <a href="install/" class="btn-primary" data-scroll-target="install">Install Codefill</a>
+          <a href="#install" class="btn-primary" data-scroll-target="install">Install Codefill</a>
           <span class="hero-meta">Free · 340 KB · Read-only access</span>
         </div>
         <div class="browser-row">
@@ -748,15 +748,15 @@
         </div>
         <div class="footer-col">
           <h4>Product</h4>
-          <a href="features/" data-scroll-target="features">Features</a>
-          <a href="how/" data-scroll-target="how">How it works</a>
-          <a href="install/" data-scroll-target="install">Install</a>
-          <a href="feedback/" data-page-route="feedback">Feedback</a>
+          <a href="#features" data-scroll-target="features">Features</a>
+          <a href="#how" data-scroll-target="how">How it works</a>
+          <a href="#install" data-scroll-target="install">Install</a>
+          <a href="feedback.html">Feedback</a>
         </div>
         <div class="footer-col">
           <h4>Resources</h4>
-          <a href="privacy/" data-page-route="privacy">Privacy Policy</a>
-          <a href="feedback/" data-page-route="feedback">Report a bug</a>
+          <a href="privacy/">Privacy Policy</a>
+          <a href="feedback.html">Report a bug</a>
           <a href="mailto:tpathipa9@gmail.com">Contact</a>
         </div>
         <div class="footer-col">
@@ -770,8 +770,8 @@
       <div class="footer-bottom">
         <span class="footer-copy">&copy; 2026 Codefill. Built by Tejdeep Pathipati.</span>
         <div class="footer-legal">
-          <a href="privacy/" data-page-route="privacy">Privacy</a>
-          <a href="feedback/" data-page-route="feedback">Feedback</a>
+          <a href="privacy/">Privacy</a>
+          <a href="feedback.html">Feedback</a>
           <a href="mailto:tpathipa9@gmail.com">Contact</a>
         </div>
       </div>
@@ -781,31 +781,10 @@
   <script>
     (function () {
       const path = window.location.pathname;
-      const params = new URLSearchParams(window.location.search);
-      const isFileProtocol = window.location.protocol === 'file:';
-      const basePath = path.endsWith('/index.html') ? path.slice(0, -'index.html'.length) : path;
-      const normalizedBasePath = basePath.endsWith('/') ? basePath : `${basePath}/`;
 
       if (path.endsWith('/index.html')) {
         const cleanPath = path.slice(0, -'index.html'.length);
         window.history.replaceState({}, '', `${cleanPath}${window.location.search}${window.location.hash}`);
-      }
-
-      function sectionPath(id) {
-        if (!id) {
-          return isFileProtocol ? `${normalizedBasePath}index.html` : normalizedBasePath;
-        }
-        if (isFileProtocol) {
-          return `${normalizedBasePath}index.html?section=${encodeURIComponent(id)}`;
-        }
-        return `${normalizedBasePath}${id}/`;
-      }
-
-      function pagePath(name) {
-        if (isFileProtocol) {
-          return `${normalizedBasePath}${name}/index.html`;
-        }
-        return `${normalizedBasePath}${name}/`;
       }
 
       function scrollToSection(id) {
@@ -820,55 +799,16 @@
           if (!targetId) return;
           event.preventDefault();
           scrollToSection(targetId);
-          window.history.pushState({}, '', sectionPath(targetId));
+          window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}`);
         });
       });
 
-      document.querySelectorAll('[data-page-route]').forEach((link) => {
-        link.addEventListener('click', (event) => {
-          const pageName = link.getAttribute('data-page-route');
-          if (!pageName || !isFileProtocol) return;
-          event.preventDefault();
-          window.location.href = pagePath(pageName);
-        });
-      });
-
-      const initialTarget = params.get('section') || (window.location.hash ? window.location.hash.slice(1) : '');
-      if (initialTarget) {
+      if (window.location.hash) {
+        const initialTarget = window.location.hash.slice(1);
         requestAnimationFrame(() => {
           scrollToSection(initialTarget);
-          window.history.replaceState({}, '', sectionPath(initialTarget));
+          window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}`);
         });
-      }
-
-      const sectionEntries = [
-        ['features', document.getElementById('features')],
-        ['how', document.getElementById('how')],
-        ['install', document.getElementById('install')]
-      ].filter(([, element]) => !!element);
-
-      let activeSectionId = params.get('section') || '';
-
-      if ('IntersectionObserver' in window && sectionEntries.length > 0) {
-        const observer = new IntersectionObserver((entries) => {
-          const visible = entries
-            .filter((entry) => entry.isIntersecting)
-            .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
-
-          if (!visible?.target?.id) return;
-
-          const nextSectionId = visible.target.id;
-          if (nextSectionId === activeSectionId) return;
-
-          activeSectionId = nextSectionId;
-          window.history.replaceState({}, '', sectionPath(nextSectionId));
-        }, {
-          root: null,
-          threshold: [0.2, 0.4, 0.6],
-          rootMargin: '-20% 0px -50% 0px'
-        });
-
-        sectionEntries.forEach(([, element]) => observer.observe(element));
       }
     })();
   </script>
