@@ -1,13 +1,12 @@
 {
   "manifest_version": 3,
-  "name": "AutoVerify",
+  "name": "Codefill",
   "version": "0.1.1",
   "description": "Zero-click email verification code autofill. Watches your Gmail and Outlook for OTP codes and verification links, fills them automatically.",
   "permissions": [
     "identity",
     "storage",
-    "clipboardWrite",
-    "clipboardRead"
+    "clipboardWrite"
   ],
   "background": {
     "service_worker": "background.js"
@@ -34,6 +33,8 @@
   ],
   "host_permissions": [
     "https://www.googleapis.com/*",
+    "https://oauth2.googleapis.com/*",
+    "https://login.microsoftonline.com/*",
     "https://graph.microsoft.com/*"
   ]
 }

@@ -17,6 +17,7 @@
   const RETRY_SIGNAL_COOLDOWN_MS = 5000;
   const LINK_TOAST_REPEAT_COOLDOWN_MS = 10 * 60 * 1000;
   const OPENED_LINK_REPEAT_COOLDOWN_MS = 10 * 60 * 1000;
+  const AUTH_NOTICE_COOLDOWN_MS = 30 * 60 * 1000;
   const OTP_NEARBY_PATTERNS = [
     /verification/i,
     /verify/i,
@@ -92,6 +93,8 @@
   let lastLinkToastAt = 0;
   let lastOpenedVerificationLinkUrl = '';
   let lastOpenedVerificationLinkAt = 0;
+  let lastAuthNoticeKey = '';
+  let lastAuthNoticeAt = 0;
 
   function isRecoverableRuntimeError(error) {
     const message = error?.message || '';
@@ -127,6 +130,16 @@
       }
       return Promise.resolve(null);
     }
+  }
+
+  function shouldShowAuthNotice(key) {
+    const now = Date.now();
+    if (lastAuthNoticeKey === key && (now - lastAuthNoticeAt) < AUTH_NOTICE_COOLDOWN_MS) {
+      return false;
+    }
+    lastAuthNoticeKey = key;
+    lastAuthNoticeAt = now;
+    return true;
   }
 
   function clearFeedback() {
@@ -475,10 +488,8 @@
       });
 
       first.dispatchEvent(pasteEvent);
-      console.log('[OTP Filler] Synthetic paste dispatched');
       return true;
     } catch (e) {
-      console.log('[OTP Filler] Synthetic paste failed:', e.message);
       return false;
     }
   }
@@ -496,14 +507,12 @@
 
       // Re-find if stale (framework replaced DOM nodes after previous fill)
       if (!box || !document.contains(box)) {
-        console.log('[OTP Filler] Box', i, 'stale, re-querying...');
         const fresh = await refindSegmentedInputs(inputCount);
         if (fresh) {
           currentInputs = fresh;
           box = currentInputs[i];
         }
         if (!box || !document.contains(box)) {
-          console.log('[OTP Filler] Could not find box', i);
           continue;
         }
       }
@@ -842,12 +851,22 @@
       if (otpField) {
         const tooltip = message.error === 'auth_required'
           ? 'Connect a Google or Microsoft inbox from the extension popup to autofill this code.'
+          : message.error === 'auth_failed'
+            ? 'Inbox access expired. Reconnect from the extension popup.'
           : message.error === 'disabled'
             ? 'Verification autofill is turned off in the extension popup.'
           : 'Inbox connection failed. Click the extension icon to reconnect.';
-        showTooltip(otpField, tooltip);
+        if (message.error !== 'auth_required' && message.error !== 'auth_failed' || shouldShowAuthNotice(`field:${message.error}`)) {
+          showTooltip(otpField, tooltip);
+        }
       } else if (isLinkPage && message.error === 'auth_required') {
-        showLinkToast('Connect an inbox from the extension popup to auto-open verification links.', null);
+        if (shouldShowAuthNotice('link:auth_required')) {
+          showLinkToast('Connect an inbox from the extension popup to auto-open verification links.', null);
+        }
+      } else if (isLinkPage && message.error === 'auth_failed') {
+        if (shouldShowAuthNotice('link:auth_failed')) {
+          showLinkToast('Inbox access expired. Reconnect from the extension popup to open verification links.', null);
+        }
       }
     }
   });
@@ -871,7 +890,6 @@
       // Run the strategy cascade
       (async () => {
         // Strategy 1: Synthetic paste — let the component distribute
-        console.log('[OTP Filler] Trying synthetic paste...');
         const pasted = trySyntheticPaste(segmentedInputs, code);
 
         if (pasted) {
@@ -879,7 +897,6 @@
           // Re-query in case paste triggered re-render
           const freshAfterPaste = await refindSegmentedInputs(segmentedInputs.length, 2) || segmentedInputs;
           if (areSegmentedInputsFilled(freshAfterPaste, chars)) {
-            console.log('[OTP Filler] ✓ Synthetic paste succeeded!');
             clearManualRecovery();
             showToast(freshAfterPaste[0], sender);
             maybeAutoSubmit(freshAfterPaste[0]);
@@ -888,13 +905,11 @@
         }
 
         // Strategy 2: _valueTracker + native setter, one at a time
-        console.log('[OTP Filler] Paste did not fill all, trying valueTracker method...');
         await fillSegmentedOneByOne(segmentedInputs, code);
 
         await wait(100);
         const freshAfterFill = await refindSegmentedInputs(segmentedInputs.length, 2) || segmentedInputs;
         if (areSegmentedInputsFilled(freshAfterFill, chars)) {
-          console.log('[OTP Filler] ✓ valueTracker fill succeeded!');
           clearManualRecovery();
           showToast(freshAfterFill[0], sender);
           maybeAutoSubmit(freshAfterFill[0]);
@@ -902,7 +917,6 @@
         }
 
         // Strategy 3: Copy to clipboard + toast
-        console.log('[OTP Filler] Programmatic fill failed, using clipboard fallback');
         const copied = await clipboardFallback(segmentedInputs, code, sender);
 
         if (copied) {
@@ -961,7 +975,6 @@
   }
 
   function handleVerificationLink(url, sender, linkText, autoOpen = false) {
-    console.log('[OTP Filler] Verification link found from', sender, ':', url);
 
     if (autoOpen) {
       openVerificationLink(url).then((opened) => {
@@ -1106,7 +1119,6 @@
 
     for (const pattern of MAGIC_LINK_PAGE_PATTERNS) {
       if (pattern.test(bodyText)) {
-        console.log('[OTP Filler] Magic link page detected:', pattern.source);
         return true;
       }
     }
@@ -1116,7 +1128,6 @@
   function onMagicLinkPageFound() {
     if (magicLinkPage) return; // already detected
     magicLinkPage = true;
-    console.log('[OTP Filler] Sending otp-field-found for magic link page');
     connectPort();
 
     safeSendMessage({
@@ -1126,7 +1137,6 @@
       pageContext: getPageContext()
     }).then(response => {
       if (!response) return;
-      console.log('[OTP Filler] Background responded (magic link):', response);
     }).catch(err => {
       console.error('[OTP Filler] Failed to reach background (magic link):', err.message);
     });
@@ -1288,7 +1298,6 @@
     const isUpgrade = !!otpField;
     otpField = field;
     fieldScore = score || 0;
-    console.log('[OTP Filler] Sending otp-field-found to background...', isUpgrade ? '(UPGRADE from previous field)' : '');
     connectPort();
 
     safeSendMessage({
@@ -1298,13 +1307,11 @@
       pageContext: getPageContext()
     }).then(response => {
       if (!response) return;
-      console.log('[OTP Filler] Background responded:', response);
     }).catch(err => {
       console.error('[OTP Filler] Failed to reach background:', err.message);
     });
 
     if (score < HIGH_CONFIDENCE_FIELD_SCORE) {
-      console.log('[OTP Filler] Score < 60, keeping observer alive for potential upgrade...');
       startObserver();
     }
   }
@@ -1339,7 +1346,6 @@
         return true;
       }
 
-      console.log('[OTP Filler] OTP field found! Score:', bestScore, '| el:', bestInput.name || bestInput.id || bestInput.type);
       onFieldFound(bestInput, bestScore);
       if (bestScore >= HIGH_CONFIDENCE_FIELD_SCORE) {
         stopObserver();
@@ -1352,14 +1358,12 @@
   }
 
   function init() {
-    console.log('[OTP Filler] content.js loaded on:', window.location.href);
 
     if (!scanForField()) {
       // No OTP input found — check if this is a "check your email for a link" page
       if (scanForMagicLinkPage()) {
         onMagicLinkPageFound();
       } else {
-        console.log('[OTP Filler] No OTP field or magic link page found, watching for changes...');
       }
       startObserver();
     }
@@ -1369,7 +1373,6 @@
     const urlObserver = new MutationObserver(() => {
       if (location.href !== lastUrl) {
         lastUrl = location.href;
-        console.log('[OTP Filler] SPA navigation detected:', lastUrl);
         magicLinkPage = false;
         disconnectFlow(true);
         setTimeout(() => {

@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Feedback — Codefill</title>
+  <meta name="description" content="Report bugs, suggest features, or leave feedback for Codefill.">
+  <link rel="icon" href="../../icons/icon48.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300..700;1,9..40,300..700&display=swap" rel="stylesheet">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    html {
+      font-family: "DM Sans", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+      background: #faf9f7;
+      color: #1c1917;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    body { min-height: 100vh; }
+    a { color: inherit; }
+
+    .w { max-width: 640px; margin: 0 auto; padding: 0 32px; }
+
+    nav {
+      padding: 16px 32px;
+      border-bottom: 1px solid rgba(28,25,23,0.06);
+    }
+
+    .nav-inner {
+      max-width: 1060px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .nav-left { display: flex; align-items: center; gap: 10px; text-decoration: none; }
+    .nav-left svg { width: 28px; height: 28px; }
+    .nav-left span { font-size: 15px; font-weight: 600; letter-spacing: -0.02em; }
+
+    .nav-right { display: flex; align-items: center; gap: 28px; }
+
+    .nav-link {
+      font-size: 14px;
+      font-weight: 500;
+      color: #78716c;
+      text-decoration: none;
+    }
+
+    .nav-link:hover { color: #1c1917; }
+
+    .page-header {
+      padding: 56px 0 0;
+      margin-bottom: 48px;
+    }
+
+    .page-header h1 {
+      font-size: clamp(28px, 4vw, 36px);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.1;
+      margin-bottom: 10px;
+    }
+
+    .page-header p {
+      font-size: 16px;
+      font-weight: 400;
+      color: #57534e;
+      line-height: 1.6;
+    }
+
+    .feedback-cards {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      margin-bottom: 64px;
+    }
+
+    .fb-card {
+      padding: 28px;
+      border-radius: 18px;
+      border: 1px solid rgba(28,25,23,0.06);
+      background: #fff;
+    }
+
+    .fb-card h2 {
+      font-size: 18px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+      margin-bottom: 6px;
+    }
+
+    .fb-card p {
+      font-size: 14px;
+      font-weight: 400;
+      color: #78716c;
+      line-height: 1.55;
+      margin-bottom: 16px;
+    }
+
+    .fb-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 14px;
+      font-weight: 600;
+      color: #faf9f7;
+      background: #1c1917;
+      padding: 10px 20px;
+      border-radius: 10px;
+      text-decoration: none;
+    }
+
+    .fb-link:hover { background: #292524; }
+
+    .fb-link svg {
+      width: 14px;
+      height: 14px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .fb-link-secondary {
+      background: transparent;
+      color: #1c1917;
+      border: 1px solid rgba(28,25,23,0.12);
+    }
+
+    .fb-link-secondary:hover {
+      background: #f5f5f4;
+    }
+
+    footer {
+      border-top: 1px solid rgba(28,25,23,0.06);
+      padding: 20px 32px;
+    }
+
+    .footer-inner {
+      max-width: 1060px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .footer-inner span {
+      font-size: 12px;
+      color: #a8a29e;
+      font-weight: 400;
+    }
+
+    .footer-links { display: flex; gap: 20px; }
+
+    .footer-links a {
+      font-size: 12px;
+      color: #a8a29e;
+      text-decoration: none;
+      font-weight: 450;
+    }
+
+    .footer-links a:hover { color: #1c1917; }
+  </style>
+</head>
+<body>
+
+  <nav>
+    <div class="nav-inner">
+      <a href="../" class="nav-left">
+        <svg viewBox="0 0 28 28" fill="none"><rect width="28" height="28" rx="7" fill="#1c1917"/><path d="M8.5 14.5l3.5 3.5 7.5-8" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+        <span>Codefill</span>
+      </a>
+      <div class="nav-right">
+        <a href="../" class="nav-link">Home</a>
+        <a href="../privacy/" class="nav-link">Privacy</a>
+      </div>
+    </div>
+  </nav>
+
+  <div class="w">
+    <div class="page-header">
+      <h1>Feedback</h1>
+      <p>Found a bug, have a feature idea, or just want to say something? We'd love to hear from you.</p>
+    </div>
+
+    <div class="feedback-cards">
+      <div class="fb-card">
+        <h2>Report a bug</h2>
+        <p>Found a site where Codefill doesn't work, a code that didn't fill, or something that broke? Send us the details and we'll look into it.</p>
+        <a href="mailto:tpathipa9@gmail.com?subject=Codefill%20Bug%20Report" class="fb-link">
+          Report via email
+          <svg viewBox="0 0 24 24"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
+        </a>
+      </div>
+
+      <div class="fb-card">
+        <h2>Suggest a feature</h2>
+        <p>Have an idea for something Codefill should do? We want to hear what would make this more useful for you.</p>
+        <a href="mailto:tpathipa9@gmail.com?subject=Codefill%20Feature%20Request" class="fb-link">
+          Send a suggestion
+          <svg viewBox="0 0 24 24"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
+        </a>
+      </div>
+
+      <div class="fb-card">
+        <h2>General feedback</h2>
+        <p>Anything else — questions, thoughts, or just letting us know it is working great. All feedback helps.</p>
+        <a href="mailto:tpathipa9@gmail.com?subject=Codefill%20Feedback" class="fb-link fb-link-secondary">
+          Send an email
+          <svg viewBox="0 0 24 24"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    <div class="footer-inner">
+      <span>&copy; 2026 Codefill. Built by Tejdeep Pathipati.</span>
+      <div class="footer-links">
+        <a href="../">Home</a>
+        <a href="../privacy/">Privacy</a>
+        <a href="mailto:tpathipa9@gmail.com">Contact</a>
+      </div>
+    </div>
+  </footer>
+
+</body>
+</html>

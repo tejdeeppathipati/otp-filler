@@ -12,14 +12,16 @@ const GOOGLE_SCOPES = [
 // Set this to your Microsoft Entra app client ID to enable Outlook/Microsoft 365 inboxes.
 const MICROSOFT_CLIENT_ID = 'a2a86eb1-9cfd-4436-bafe-6a16ef72af76';
 const MICROSOFT_SCOPES = [
+  'offline_access',
   'Mail.Read',
   'User.Read'
 ].join(' ');
 const REDIRECT_URL = chrome.identity.getRedirectURL();
-console.log('OTP Filler redirect URL:', REDIRECT_URL); // Debug: verify this matches GCP
 const GMAIL_API = 'https://www.googleapis.com/gmail/v1/users/me';
 const USERINFO_API = 'https://www.googleapis.com/oauth2/v3/userinfo';
+const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const MICROSOFT_AUTHORIZE_URL = 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize';
+const MICROSOFT_TOKEN_URL = 'https://login.microsoftonline.com/common/oauth2/v2.0/token';
 const MICROSOFT_GRAPH_API = 'https://graph.microsoft.com/v1.0';
 const CONNECTED_ACCOUNTS_STORAGE_KEY = 'connected_accounts';
 const LEGACY_GMAIL_STORAGE_KEY = 'gmail_accounts';
@@ -98,6 +100,7 @@ const MAX_RETRY = 3;
 const SEEN_MESSAGE_CACHE_LIMIT = 250;
 const STATS_STORAGE_KEY = 'lifetime_stats';
 const EXTENSION_ENABLED_STORAGE_KEY = 'extension_enabled';
+const AUTH_NOTICE_STORAGE_KEY = 'auth_notice';
 const ESTIMATED_SECONDS_SAVED_PER_FILL = 22;
 const ESTIMATED_TAB_SWITCHES_PER_FILL = 2;
 const ESTIMATED_INBOX_OPENS_PER_FILL = 1;
@@ -107,6 +110,9 @@ const PROVIDER_GOOGLE = 'google';
 const PROVIDER_MICROSOFT = 'microsoft';
 const AUTO_OPEN_LINK_MIN_TOTAL_SCORE = 165;
 const AUTO_OPEN_LINK_MIN_SITE_SCORE = 35;
+const ACCESS_TOKEN_EXPIRY_SKEW_MS = 60 * 1000;
+const MAX_REFRESH_FAILURES = 3;            // Only remove account after 3 consecutive failures
+const REFRESH_FAILURE_WINDOW_MS = 30 * 60 * 1000; // Reset failure counter after 30 min of success
 
 // ============================================================
 // STATE
@@ -114,6 +120,8 @@ const AUTO_OPEN_LINK_MIN_SITE_SCORE = 35;
 const activePorts = new Map(); // tabId -> port
 const pollTimers = new Map();  // tabId -> timeoutId
 const pollStates = new Map();  // tabId -> poll session data
+const refreshPromises = new Map(); // accountKey -> refresh promise
+const refreshFailureCounts = new Map(); // accountKey -> { count, firstFailure }
 let authFlowPromise = null;
 let authSuppressedUntil = 0;
 
@@ -150,28 +158,41 @@ async function setExtensionEnabled(enabled) {
 // OAUTH
 // ============================================================
 async function getConnectedAccounts() {
-  const data = await chrome.storage.session.get([CONNECTED_ACCOUNTS_STORAGE_KEY, LEGACY_GMAIL_STORAGE_KEY]);
-  const storedAccounts = Array.isArray(data[CONNECTED_ACCOUNTS_STORAGE_KEY])
-    ? data[CONNECTED_ACCOUNTS_STORAGE_KEY]
-    : Array.isArray(data[LEGACY_GMAIL_STORAGE_KEY])
-      ? data[LEGACY_GMAIL_STORAGE_KEY]
-      : [];
+  const [localData, sessionData] = await Promise.all([
+    chrome.storage.local.get([CONNECTED_ACCOUNTS_STORAGE_KEY, LEGACY_GMAIL_STORAGE_KEY]),
+    chrome.storage.session.get([CONNECTED_ACCOUNTS_STORAGE_KEY, LEGACY_GMAIL_STORAGE_KEY])
+  ]);
+  const storedAccounts = Array.isArray(localData[CONNECTED_ACCOUNTS_STORAGE_KEY])
+    ? localData[CONNECTED_ACCOUNTS_STORAGE_KEY]
+    : Array.isArray(localData[LEGACY_GMAIL_STORAGE_KEY])
+      ? localData[LEGACY_GMAIL_STORAGE_KEY]
+      : Array.isArray(sessionData[CONNECTED_ACCOUNTS_STORAGE_KEY])
+        ? sessionData[CONNECTED_ACCOUNTS_STORAGE_KEY]
+        : Array.isArray(sessionData[LEGACY_GMAIL_STORAGE_KEY])
+          ? sessionData[LEGACY_GMAIL_STORAGE_KEY]
+          : [];
 
   const normalizedAccounts = storedAccounts
     .map(normalizeStoredAccount)
     .filter(Boolean);
 
-  if (!data[CONNECTED_ACCOUNTS_STORAGE_KEY] && normalizedAccounts.length) {
+  if (!localData[CONNECTED_ACCOUNTS_STORAGE_KEY] && normalizedAccounts.length) {
     await saveConnectedAccounts(normalizedAccounts);
-    await chrome.storage.session.remove(LEGACY_GMAIL_STORAGE_KEY);
+    await Promise.all([
+      chrome.storage.local.remove(LEGACY_GMAIL_STORAGE_KEY),
+      chrome.storage.session.remove([CONNECTED_ACCOUNTS_STORAGE_KEY, LEGACY_GMAIL_STORAGE_KEY])
+    ]);
   }
 
   return normalizedAccounts;
 }
 
 async function saveConnectedAccounts(accounts) {
-  await chrome.storage.session.set({ [CONNECTED_ACCOUNTS_STORAGE_KEY]: accounts });
-  await chrome.storage.session.remove(LEGACY_GMAIL_STORAGE_KEY);
+  await chrome.storage.local.set({ [CONNECTED_ACCOUNTS_STORAGE_KEY]: accounts });
+  await Promise.all([
+    chrome.storage.local.remove(LEGACY_GMAIL_STORAGE_KEY),
+    chrome.storage.session.remove([CONNECTED_ACCOUNTS_STORAGE_KEY, LEGACY_GMAIL_STORAGE_KEY])
+  ]);
 }
 
 function trimAccountsToLimit(accounts) {
@@ -186,14 +207,28 @@ function getAccountKey(account) {
   return `${account.provider || PROVIDER_GOOGLE}:${account.email}`;
 }
 
+function getAccountAccessToken(account) {
+  return account?.accessToken || account?.token || '';
+}
+
 function normalizeStoredAccount(account) {
-  if (!account?.email || !account?.token) return null;
+  if (!account?.email) return null;
+
+  const accessToken = getAccountAccessToken(account);
+  const refreshToken = typeof account.refreshToken === 'string' && account.refreshToken
+    ? account.refreshToken
+    : '';
+
+  if (!accessToken && !refreshToken) return null;
 
   return {
     provider: account.provider === PROVIDER_MICROSOFT ? PROVIDER_MICROSOFT : PROVIDER_GOOGLE,
     email: String(account.email).toLowerCase(),
     displayName: account.displayName || account.email,
-    token: account.token,
+    accessToken,
+    token: accessToken,
+    refreshToken,
+    expiresAt: Number.isFinite(account.expiresAt) ? account.expiresAt : 0,
     connectedAt: Number.isFinite(account.connectedAt) ? account.connectedAt : Date.now()
   };
 }
@@ -210,19 +245,35 @@ async function upsertConnectedAccount(account) {
     ...accounts.filter(existing => getAccountKey(existing) !== getAccountKey(normalizedAccount))
   ]);
   await saveConnectedAccounts(nextAccounts);
+  await chrome.storage.local.remove(AUTH_NOTICE_STORAGE_KEY);
   updatePopupBadge('');
   return nextAccounts;
 }
 
-async function removeConnectedAccount(email, provider = PROVIDER_GOOGLE) {
+async function removeConnectedAccount(email, provider = PROVIDER_GOOGLE, options = {}) {
   const accounts = await getConnectedAccounts();
   const nextAccounts = accounts.filter(account =>
     !(account.email === email && (account.provider || PROVIDER_GOOGLE) === provider)
   );
   await saveConnectedAccounts(nextAccounts);
-  if (!nextAccounts.length) {
+
+  if (options.reason === 'token_expired') {
+    await chrome.storage.local.set({
+      [AUTH_NOTICE_STORAGE_KEY]: {
+        type: 'token_expired',
+        provider,
+        email,
+        time: Date.now()
+      }
+    });
     updatePopupBadge('!');
+  } else {
+    if (!nextAccounts.length) {
+      await chrome.storage.local.remove(AUTH_NOTICE_STORAGE_KEY);
+    }
+    updatePopupBadge('');
   }
+
   return nextAccounts;
 }
 
@@ -269,27 +320,131 @@ async function fetchMicrosoftAccountProfile(accessToken) {
   };
 }
 
-function buildGoogleAuthUrl(loginHint = '') {
+function encodeBase64Url(bytes) {
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+function createPkceVerifier() {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return encodeBase64Url(bytes);
+}
+
+async function createPkcePair() {
+  const verifier = createPkceVerifier();
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+  return {
+    verifier,
+    challenge: encodeBase64Url(new Uint8Array(digest))
+  };
+}
+
+function parseOAuthRedirect(redirectResult) {
+  const url = new URL(redirectResult);
+  const queryParams = new URLSearchParams(url.search);
+  const hashParams = new URLSearchParams(url.hash.startsWith('#') ? url.hash.substring(1) : url.hash);
+
+  const error = queryParams.get('error') || hashParams.get('error');
+  if (error) {
+    const errorDescription = queryParams.get('error_description') || hashParams.get('error_description') || error;
+    throw new Error(errorDescription);
+  }
+
+  return {
+    code: queryParams.get('code') || hashParams.get('code') || '',
+    accessToken: queryParams.get('access_token') || hashParams.get('access_token') || ''
+  };
+}
+
+async function exchangeOAuthCode(tokenUrl, bodyParams) {
+  const body = new URLSearchParams(bodyParams);
+  const res = await fetch(tokenUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString()
+  });
+
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(payload.error_description || payload.error || `Token exchange failed (${res.status})`);
+  }
+
+  return payload;
+}
+
+async function exchangeGoogleAuthCode(code, verifier) {
+  return exchangeOAuthCode(GOOGLE_TOKEN_URL, {
+    client_id: GOOGLE_CLIENT_ID,
+    grant_type: 'authorization_code',
+    code,
+    redirect_uri: REDIRECT_URL,
+    code_verifier: verifier
+  });
+}
+
+async function exchangeMicrosoftAuthCode(code, verifier) {
+  return exchangeOAuthCode(MICROSOFT_TOKEN_URL, {
+    client_id: MICROSOFT_CLIENT_ID,
+    grant_type: 'authorization_code',
+    code,
+    redirect_uri: REDIRECT_URL,
+    code_verifier: verifier,
+    scope: MICROSOFT_SCOPES
+  });
+}
+
+async function refreshGoogleAccessToken(refreshToken) {
+  return exchangeOAuthCode(GOOGLE_TOKEN_URL, {
+    client_id: GOOGLE_CLIENT_ID,
+    grant_type: 'refresh_token',
+    refresh_token: refreshToken
+  });
+}
+
+async function refreshMicrosoftAccessToken(refreshToken) {
+  return exchangeOAuthCode(MICROSOFT_TOKEN_URL, {
+    client_id: MICROSOFT_CLIENT_ID,
+    grant_type: 'refresh_token',
+    refresh_token: refreshToken,
+    scope: MICROSOFT_SCOPES
+  });
+}
+
+function getTokenExpiryTime(expiresInSeconds) {
+  const expiresInMs = Math.max(0, Number(expiresInSeconds || 0) * 1000);
+  return expiresInMs ? (Date.now() + expiresInMs) : 0;
+}
+
+function buildGoogleAuthUrl(pkce, loginHint = '') {
   const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   authUrl.searchParams.set('client_id', GOOGLE_CLIENT_ID);
-  authUrl.searchParams.set('response_type', 'token');
+  authUrl.searchParams.set('response_type', 'code');
   authUrl.searchParams.set('redirect_uri', REDIRECT_URL);
   authUrl.searchParams.set('scope', GOOGLE_SCOPES);
+  authUrl.searchParams.set('access_type', 'offline');
+  authUrl.searchParams.set('include_granted_scopes', 'true');
   authUrl.searchParams.set('prompt', 'select_account consent');
+  authUrl.searchParams.set('code_challenge', pkce.challenge);
+  authUrl.searchParams.set('code_challenge_method', 'S256');
   if (loginHint) {
     authUrl.searchParams.set('login_hint', loginHint);
   }
   return authUrl;
 }
 
-function buildMicrosoftAuthUrl(loginHint = '') {
+function buildMicrosoftAuthUrl(pkce, loginHint = '') {
   const authUrl = new URL(MICROSOFT_AUTHORIZE_URL);
   authUrl.searchParams.set('client_id', MICROSOFT_CLIENT_ID);
-  authUrl.searchParams.set('response_type', 'token');
+  authUrl.searchParams.set('response_type', 'code');
   authUrl.searchParams.set('redirect_uri', REDIRECT_URL);
   authUrl.searchParams.set('scope', MICROSOFT_SCOPES);
   authUrl.searchParams.set('prompt', 'select_account');
-  authUrl.searchParams.set('response_mode', 'fragment');
+  authUrl.searchParams.set('response_mode', 'query');
+  authUrl.searchParams.set('code_challenge', pkce.challenge);
+  authUrl.searchParams.set('code_challenge_method', 'S256');
   if (loginHint) {
     authUrl.searchParams.set('login_hint', loginHint);
   }
@@ -329,23 +484,35 @@ async function launchOAuthFlow(provider, loginHint = '', options = {}) {
     return null;
   }
 
-  const authUrl = provider === PROVIDER_MICROSOFT
-    ? buildMicrosoftAuthUrl(loginHint)
-    : buildGoogleAuthUrl(loginHint);
-
   authFlowPromise = (async () => {
     try {
+      const pkce = await createPkcePair();
+      const authUrl = provider === PROVIDER_MICROSOFT
+        ? buildMicrosoftAuthUrl(pkce, loginHint)
+        : buildGoogleAuthUrl(pkce, loginHint);
+
       const redirectResult = await chrome.identity.launchWebAuthFlow({
         url: authUrl.toString(),
         interactive: true
       });
 
-      const url = new URL(redirectResult);
-      const params = new URLSearchParams(url.hash.substring(1));
-      const accessToken = params.get('access_token');
+      const redirectData = parseOAuthRedirect(redirectResult);
+      let accessToken = redirectData.accessToken;
+      let refreshToken = '';
+      let expiresAt = 0;
+
+      if (redirectData.code) {
+        const tokenPayload = provider === PROVIDER_MICROSOFT
+          ? await exchangeMicrosoftAuthCode(redirectData.code, pkce.verifier)
+          : await exchangeGoogleAuthCode(redirectData.code, pkce.verifier);
+
+        accessToken = tokenPayload.access_token || '';
+        refreshToken = tokenPayload.refresh_token || '';
+        expiresAt = getTokenExpiryTime(tokenPayload.expires_in);
+      }
 
       if (!accessToken) {
-        throw new Error('No access token in redirect');
+        throw new Error('No access token returned');
       }
 
       authSuppressedUntil = 0;
@@ -357,7 +524,10 @@ async function launchOAuthFlow(provider, loginHint = '', options = {}) {
         provider,
         email: profile.email,
         displayName: profile.displayName,
+        accessToken,
         token: accessToken,
+        refreshToken,
+        expiresAt,
         connectedAt: Date.now()
       });
 
@@ -377,6 +547,8 @@ async function launchOAuthFlow(provider, loginHint = '', options = {}) {
         for (const tabId of [...pollTimers.keys()]) {
           stopPolling(tabId);
         }
+        updatePopupBadge('');
+        return null;
       }
 
       console.error(`${getProviderLabel(provider)} OAuth failed:`, err.message);
@@ -390,6 +562,108 @@ async function launchOAuthFlow(provider, loginHint = '', options = {}) {
   return authFlowPromise;
 }
 
+async function replaceConnectedAccount(account) {
+  const accounts = await getConnectedAccounts();
+  const nextAccounts = accounts.map(existing =>
+    getAccountKey(existing) === getAccountKey(account)
+      ? normalizeStoredAccount(account)
+      : existing
+  ).filter(Boolean);
+  await saveConnectedAccounts(nextAccounts);
+  return nextAccounts;
+}
+
+async function refreshAccessToken(account, options = {}) {
+  const normalizedAccount = normalizeStoredAccount(account);
+  if (!normalizedAccount?.refreshToken) {
+    return null;
+  }
+
+  const accountKey = getAccountKey(normalizedAccount);
+  if (!options.force && refreshPromises.has(accountKey)) {
+    return refreshPromises.get(accountKey);
+  }
+
+  const refreshPromise = (async () => {
+    try {
+      const payload = normalizedAccount.provider === PROVIDER_MICROSOFT
+        ? await refreshMicrosoftAccessToken(normalizedAccount.refreshToken)
+        : await refreshGoogleAccessToken(normalizedAccount.refreshToken);
+
+      const nextAccount = normalizeStoredAccount({
+        ...normalizedAccount,
+        accessToken: payload.access_token || normalizedAccount.accessToken,
+        token: payload.access_token || normalizedAccount.accessToken,
+        refreshToken: payload.refresh_token || normalizedAccount.refreshToken,
+        expiresAt: getTokenExpiryTime(payload.expires_in),
+        connectedAt: normalizedAccount.connectedAt
+      });
+
+      if (!nextAccount?.accessToken) {
+        throw new Error('Refresh did not return a usable access token');
+      }
+
+      await replaceConnectedAccount(nextAccount);
+      await chrome.storage.local.remove(AUTH_NOTICE_STORAGE_KEY);
+      updatePopupBadge('');
+      // Reset failure counter on success
+      refreshFailureCounts.delete(accountKey);
+      return nextAccount;
+    } catch (error) {
+      console.warn(`${getProviderLabel(normalizedAccount.provider)} token refresh failed:`, error.message);
+
+      // Track consecutive failures instead of immediately nuking the account
+      const failures = refreshFailureCounts.get(accountKey) || { count: 0, firstFailure: Date.now() };
+      failures.count += 1;
+      refreshFailureCounts.set(accountKey, failures);
+
+      // If the failure window is old (>30 min since first failure), reset and treat as fresh failure
+      if (Date.now() - failures.firstFailure > REFRESH_FAILURE_WINDOW_MS) {
+        failures.count = 1;
+        failures.firstFailure = Date.now();
+      }
+
+      console.warn(`${getProviderLabel(normalizedAccount.provider)} refresh failure ${failures.count}/${MAX_REFRESH_FAILURES} for ${normalizedAccount.email}`);
+
+      if (failures.count >= MAX_REFRESH_FAILURES) {
+        // Only remove after repeated failures — this is a real auth problem, not a blip
+        console.warn(`Removing ${normalizedAccount.email} after ${MAX_REFRESH_FAILURES} consecutive refresh failures.`);
+        refreshFailureCounts.delete(accountKey);
+        await removeConnectedAccount(normalizedAccount.email, normalizedAccount.provider, { reason: 'token_expired' });
+      } else {
+        // Show a warning badge but keep the account alive
+        updatePopupBadge('!');
+      }
+      return null;
+    } finally {
+      refreshPromises.delete(accountKey);
+    }
+  })();
+
+  refreshPromises.set(accountKey, refreshPromise);
+  return refreshPromise;
+}
+
+async function getValidAccessToken(account, options = {}) {
+  const normalizedAccount = normalizeStoredAccount(account);
+  if (!normalizedAccount) return '';
+
+  const accessToken = getAccountAccessToken(normalizedAccount);
+  const expiresAt = normalizedAccount.expiresAt || 0;
+  const isFresh = accessToken && expiresAt && expiresAt > (Date.now() + ACCESS_TOKEN_EXPIRY_SKEW_MS);
+
+  if (!options.forceRefresh && isFresh) {
+    return accessToken;
+  }
+
+  if (!normalizedAccount.refreshToken) {
+    return accessToken;
+  }
+
+  const refreshedAccount = await refreshAccessToken(normalizedAccount, { force: options.forceRefresh });
+  return getAccountAccessToken(refreshedAccount);
+}
+
 async function ensureConnectedAccounts() {
   // OAuth must be user-initiated from the popup. Do not launch interactive
   // auth from background polling, or verification pages will keep reopening
@@ -401,16 +675,44 @@ async function ensureConnectedAccounts() {
 // INBOX APIs
 // ============================================================
 async function fetchGoogleRecentMessages(account) {
+  const accessToken = await getValidAccessToken(account);
+  if (!accessToken) {
+    // Don't nuke account — getValidAccessToken already tracks refresh failures
+    console.warn('No valid access token for Gmail account:', account.email);
+    return null;
+  }
+
   // NOTE: Gmail search uses h=hours, d=days, m=MONTHS (no minutes option)
   const url = `${GMAIL_API}/messages?q=newer_than:1h&maxResults=15`;
   const res = await fetch(url, {
-    headers: { Authorization: `Bearer ${account.token}` }
+    headers: { Authorization: `Bearer ${accessToken}` }
   });
 
   if (res.status === 401) {
     console.warn('Gmail token expired for account:', account.email);
-    await removeConnectedAccount(account.email, PROVIDER_GOOGLE);
-    return null;
+    const refreshedToken = await getValidAccessToken(account, { forceRefresh: true });
+    if (!refreshedToken) return null;
+
+    const retryRes = await fetch(url, {
+      headers: { Authorization: `Bearer ${refreshedToken}` }
+    });
+    if (retryRes.status === 401) {
+      // Double 401 after fresh refresh — refreshAccessToken tracks failure count
+      console.warn('Gmail double 401 for account:', account.email);
+      return null;
+    }
+    if (retryRes.status === 403) {
+      console.warn('Gmail API rate limit or forbidden for account:', account.email);
+      return null;
+    }
+    if (!retryRes.ok) {
+      console.error('Gmail API error:', retryRes.status, 'account:', account.email);
+      return null;
+    }
+    const retryPayload = await retryRes.json();
+    return {
+      messages: (retryPayload.messages || []).map(message => ({ ...message, provider: PROVIDER_GOOGLE }))
+    };
   }
 
   if (res.status === 403) {
@@ -432,13 +734,31 @@ async function fetchGoogleRecentMessages(account) {
 async function fetchGoogleMessageDetail(account, messageId) {
   const url = `${GMAIL_API}/messages/${messageId}?format=full`;
   try {
+    const accessToken = await getValidAccessToken(account);
+    if (!accessToken) {
+      console.warn('No valid access token for Gmail detail fetch:', account.email);
+      return null;
+    }
+
     const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${account.token}` }
+      headers: { Authorization: `Bearer ${accessToken}` }
     });
     if (res.status === 401) {
       console.warn('Gmail token expired while fetching detail for account:', account.email);
-      await removeConnectedAccount(account.email, PROVIDER_GOOGLE);
-      return null;
+      const refreshedToken = await getValidAccessToken(account, { forceRefresh: true });
+      if (!refreshedToken) return null;
+      const retryRes = await fetch(url, {
+        headers: { Authorization: `Bearer ${refreshedToken}` }
+      });
+      if (retryRes.status === 401) {
+        console.warn('Gmail double 401 on detail fetch:', account.email);
+        return null;
+      }
+      if (!retryRes.ok) return null;
+      return {
+        ...(await retryRes.json()),
+        provider: PROVIDER_GOOGLE
+      };
     }
     if (!res.ok) return null;
     return {
@@ -451,15 +771,40 @@ async function fetchGoogleMessageDetail(account, messageId) {
 }
 
 async function fetchMicrosoftRecentMessages(account) {
+  const accessToken = await getValidAccessToken(account);
+  if (!accessToken) {
+    console.warn('No valid access token for Microsoft account:', account.email);
+    return null;
+  }
+
   const url = `${MICROSOFT_GRAPH_API}/me/messages?$top=15&$orderby=receivedDateTime%20desc&$select=id,subject,bodyPreview,receivedDateTime,from`;
   const res = await fetch(url, {
-    headers: { Authorization: `Bearer ${account.token}` }
+    headers: { Authorization: `Bearer ${accessToken}` }
   });
 
   if (res.status === 401) {
     console.warn('Microsoft token expired for account:', account.email);
-    await removeConnectedAccount(account.email, PROVIDER_MICROSOFT);
-    return null;
+    const refreshedToken = await getValidAccessToken(account, { forceRefresh: true });
+    if (!refreshedToken) return null;
+    const retryRes = await fetch(url, {
+      headers: { Authorization: `Bearer ${refreshedToken}` }
+    });
+    if (retryRes.status === 401) {
+      console.warn('Microsoft double 401 for account:', account.email);
+      return null;
+    }
+    if (retryRes.status === 403) {
+      console.warn('Microsoft Graph forbidden for account:', account.email);
+      return null;
+    }
+    if (!retryRes.ok) {
+      console.error('Microsoft Graph error:', retryRes.status, 'account:', account.email);
+      return null;
+    }
+    const retryPayload = await retryRes.json();
+    return {
+      messages: (retryPayload.value || []).map(message => ({ ...message, provider: PROVIDER_MICROSOFT }))
+    };
   }
 
   if (res.status === 403) {
@@ -481,13 +826,31 @@ async function fetchMicrosoftRecentMessages(account) {
 async function fetchMicrosoftMessageDetail(account, messageId) {
   const url = `${MICROSOFT_GRAPH_API}/me/messages/${messageId}?$select=id,subject,bodyPreview,receivedDateTime,from,body`;
   try {
+    const accessToken = await getValidAccessToken(account);
+    if (!accessToken) {
+      console.warn('No valid access token for Microsoft detail fetch:', account.email);
+      return null;
+    }
+
     const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${account.token}` }
+      headers: { Authorization: `Bearer ${accessToken}` }
     });
     if (res.status === 401) {
       console.warn('Microsoft token expired while fetching detail for account:', account.email);
-      await removeConnectedAccount(account.email, PROVIDER_MICROSOFT);
-      return null;
+      const refreshedToken = await getValidAccessToken(account, { forceRefresh: true });
+      if (!refreshedToken) return null;
+      const retryRes = await fetch(url, {
+        headers: { Authorization: `Bearer ${refreshedToken}` }
+      });
+      if (retryRes.status === 401) {
+        console.warn('Microsoft double 401 on detail fetch:', account.email);
+        return null;
+      }
+      if (!retryRes.ok) return null;
+      return {
+        ...(await retryRes.json()),
+        provider: PROVIDER_MICROSOFT
+      };
     }
     if (!res.ok) return null;
     return {
@@ -1248,7 +1611,11 @@ async function disconnectGmail() {
   pollStates.clear();
   const allStorage = await chrome.storage.session.get(null);
   const pollKeys = Object.keys(allStorage).filter(key => key.startsWith('poll_'));
-  await chrome.storage.session.remove([CONNECTED_ACCOUNTS_STORAGE_KEY, LEGACY_GMAIL_STORAGE_KEY, 'lastFill', ...pollKeys]);
+  await Promise.all([
+    chrome.storage.local.remove(AUTH_NOTICE_STORAGE_KEY),
+    chrome.storage.local.remove([CONNECTED_ACCOUNTS_STORAGE_KEY, LEGACY_GMAIL_STORAGE_KEY]),
+    chrome.storage.session.remove([CONNECTED_ACCOUNTS_STORAGE_KEY, LEGACY_GMAIL_STORAGE_KEY, 'lastFill', ...pollKeys])
+  ]);
   updatePopupBadge('');
 }
 
@@ -1298,13 +1665,6 @@ async function pollLoop(tabId, retryCount) {
 
     for (const account of accounts) {
       const listResult = await fetchRecentMessages(account);
-      console.log(
-        '[OTP Filler BG] Inbox messages.list result:',
-        account.provider || PROVIDER_GOOGLE,
-        account.email,
-        listResult?.messages?.length || 0,
-        'messages'
-      );
 
       if (!listResult?.messages?.length) {
         continue;
@@ -1329,18 +1689,6 @@ async function pollLoop(tabId, retryCount) {
         const subject = getSubject(metadata);
         const emailTimestamp = getMessageTimestamp(metadata);
         const tooOld = emailTimestamp < (fieldTimestamp - 30000); // 30s grace period
-        console.log(
-          '[OTP Filler BG] Message:',
-          subject,
-          '| provider:',
-          account.provider || PROVIDER_GOOGLE,
-          '| account:',
-          account.email,
-          '| age:',
-          Math.round((Date.now() - emailTimestamp) / 1000),
-          's ago',
-          tooOld ? '(TOO OLD, skipping)' : ''
-        );
 
         const candidate = tooOld ? null : buildMessageCandidate(metadata, pageContext, account);
         cacheSeenMessage(state, cacheKey, {
@@ -1576,17 +1924,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === 'get-status') {
-    chrome.storage.session.get(['lastFill']).then(async data => {
+    Promise.all([
+      chrome.storage.session.get(['lastFill']),
+      chrome.storage.local.get([AUTH_NOTICE_STORAGE_KEY])
+    ]).then(async ([sessionData, localData]) => {
       const accounts = await getConnectedAccounts();
       const stats = await getLifetimeStats();
       const enabled = await getExtensionEnabled();
-      const lastFill = data.lastFill?.fullCode ? data.lastFill : null;
+      const lastFill = sessionData.lastFill?.fullCode ? sessionData.lastFill : null;
       sendResponse({
         enabled,
         connected: accounts.length > 0,
         accounts: getPublicAccounts(accounts),
         lastFill,
         stats,
+        authNotice: localData[AUTH_NOTICE_STORAGE_KEY] || null,
         maxAccounts: MAX_CONNECTED_ACCOUNTS
       });
     });
@@ -1611,7 +1963,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'connect-gmail' || message.type === 'connect-google') {
     launchOAuthFlow(PROVIDER_GOOGLE, '', { force: true }).then(async result => {
       if (result && !result.error) {
-        await chrome.storage.session.remove('lastFill');
+        await Promise.all([
+          chrome.storage.session.remove('lastFill'),
+          chrome.storage.local.remove(AUTH_NOTICE_STORAGE_KEY)
+        ]);
       }
       const accounts = await getConnectedAccounts();
       sendResponse({
@@ -1627,7 +1982,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'connect-microsoft') {
     launchOAuthFlow(PROVIDER_MICROSOFT, '', { force: true }).then(async result => {
       if (result && !result.error) {
-        await chrome.storage.session.remove('lastFill');
+        await Promise.all([
+          chrome.storage.session.remove('lastFill'),
+          chrome.storage.local.remove(AUTH_NOTICE_STORAGE_KEY)
+        ]);
       }
       const accounts = await getConnectedAccounts();
       sendResponse({
@@ -1679,6 +2037,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 // SERVICE WORKER RECOVERY
 // ============================================================
 chrome.runtime.onStartup.addListener(async () => {
+  updatePopupBadge('');
+
   // Check for in-progress polls after browser restart
   const allStorage = await chrome.storage.session.get(null);
   for (const [key, value] of Object.entries(allStorage)) {

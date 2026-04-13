@@ -1,6 +1,6 @@
 # OTP Filler
 
-OTP Filler is a Manifest V3 Chrome extension that watches for verification-code inputs, starts inbox polling only during an active verification flow, ranks recent emails against the current site, and autofills the best token it finds across connected Google or Microsoft inboxes.
+OTP Filler is a Manifest V3 Chromium extension for Chrome and Edge that watches for verification-code inputs, starts inbox polling only during an active verification flow, ranks recent emails against the current site, and autofills the best token it finds across connected Google or Microsoft inboxes.
 
 ## What It Does
 

@@ -3,6 +3,8 @@
 const statusText = document.getElementById('statusText');
 const heroTitle = document.getElementById('heroTitle');
 const heroSection = document.querySelector('.hero');
+const authNotice = document.getElementById('authNotice');
+const authNoticeText = document.getElementById('authNoticeText');
 const detailsPanel = document.getElementById('detailsPanel');
 const accountsBox = document.getElementById('accountsBox');
 const accountsMeta = document.getElementById('accountsMeta');
@@ -56,6 +58,7 @@ let currentStats = null;
 let currentMaxAccounts = MAX_CONNECTED_ACCOUNTS;
 let currentTheme = LIGHT_THEME;
 let currentEnabled = true;
+let currentAuthNotice = null;
 let managingAccounts = false;
 let revealLastFillCode = false;
 let toastTimer = null;
@@ -191,6 +194,11 @@ function renderAccounts(accounts) {
     row.className = 'account-row';
 
     const copy = document.createElement('div');
+    copy.className = 'account-copy';
+    const dot = document.createElement('span');
+    dot.className = 'account-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const text = document.createElement('div');
     const name = document.createElement('div');
     name.className = 'account-name';
     name.textContent = account.email;
@@ -206,13 +214,20 @@ function renderAccounts(accounts) {
     removeButton.textContent = '×';
     removeButton.addEventListener('click', () => removeAccount(account));
 
-    copy.append(name);
+    text.append(name);
     if (detail.textContent) {
-      copy.append(detail);
+      text.append(detail);
     }
+    copy.append(dot, text);
     row.append(copy, removeButton);
     accountsList.appendChild(row);
   }
+}
+
+function setManagingAccounts(nextManaging) {
+  managingAccounts = Boolean(nextManaging);
+  renderAccounts(currentAccounts);
+  toggleManageBtn.textContent = managingAccounts ? 'Done managing' : 'Manage inboxes';
 }
 
 function removeAccount(account) {
@@ -231,7 +246,8 @@ function removeAccount(account) {
       currentLastFill,
       currentStats,
       response.maxAccounts || currentMaxAccounts,
-      currentEnabled
+      currentEnabled,
+      currentAuthNotice
     );
     showToast('Inbox removed');
   });
@@ -247,11 +263,22 @@ function updateStatusWithConnectError(response) {
   );
 }
 
-function updateUI(accounts, lastFill, stats, maxAccounts = MAX_CONNECTED_ACCOUNTS, enabled = true) {
+function getAuthNoticeMessage(authState) {
+  if (!authState || authState.type !== 'token_expired') {
+    return '';
+  }
+
+  const providerLabel = authState.provider === 'microsoft' ? 'Microsoft' : 'Google';
+  const email = authState.email ? ` for ${authState.email}` : '';
+  return `${providerLabel} inbox access expired${email}. Connect again.`;
+}
+
+function updateUI(accounts, lastFill, stats, maxAccounts = MAX_CONNECTED_ACCOUNTS, enabled = true, authState = null) {
   currentAccounts = accounts;
   currentStats = stats;
   currentMaxAccounts = maxAccounts || MAX_CONNECTED_ACCOUNTS;
   currentEnabled = enabled !== false;
+  currentAuthNotice = authState || null;
   revealLastFillCode = false;
 
   const connected = accounts.length > 0;
@@ -270,6 +297,8 @@ function updateUI(accounts, lastFill, stats, maxAccounts = MAX_CONNECTED_ACCOUNT
   statusText.textContent = `${accountCount} / ${currentMaxAccounts}`;
   accountsMeta.textContent = `${accountCount} / ${currentMaxAccounts}`;
   heroSection.classList.toggle('hidden', connected);
+  authNotice.classList.toggle('hidden', !currentAuthNotice);
+  authNoticeText.textContent = getAuthNoticeMessage(currentAuthNotice);
 
   connectGoogleBtn.disabled = atAccountLimit;
   connectMicrosoftBtn.disabled = atAccountLimit;
@@ -335,7 +364,8 @@ function handleConnectResponse(response) {
       null,
       currentStats,
       response.maxAccounts || currentMaxAccounts,
-      currentEnabled
+      currentEnabled,
+      null
     );
     showToast('Inbox linked');
     return;
@@ -346,7 +376,8 @@ function handleConnectResponse(response) {
     null,
     currentStats,
     response?.maxAccounts || currentMaxAccounts,
-    currentEnabled
+    currentEnabled,
+    currentAuthNotice
   );
   updateStatusWithConnectError(response);
 }
@@ -363,7 +394,8 @@ function refreshStatus() {
       response.lastFill || null,
       response.stats || null,
       response.maxAccounts || MAX_CONNECTED_ACCOUNTS,
-      response.enabled
+      response.enabled,
+      response.authNotice || null
     );
   });
 }
@@ -373,7 +405,8 @@ chrome.storage.onChanged.addListener((changes) => {
     changes.lastFill ||
     changes.lifetime_stats ||
     changes.connected_accounts ||
-    changes.extension_enabled
+    changes.extension_enabled ||
+    changes.auth_notice
   ) {
     refreshStatus();
   }
@@ -408,9 +441,7 @@ connectMicrosoftBtn.addEventListener('click', () => {
 });
 
 toggleManageBtn.addEventListener('click', () => {
-  managingAccounts = !managingAccounts;
-  renderAccounts(currentAccounts);
-  toggleManageBtn.textContent = managingAccounts ? 'Done managing' : 'Manage inboxes';
+  setManagingAccounts(!managingAccounts);
   settingsMenu.classList.add('hidden');
 });
 
@@ -419,12 +450,12 @@ disconnectAllBtn.addEventListener('click', () => {
     settingsMenu.classList.add('hidden');
 
     if (response?.success) {
-      updateUI([], null, currentStats, currentMaxAccounts, currentEnabled);
+      updateUI([], null, currentStats, currentMaxAccounts, currentEnabled, null);
       showToast('All inboxes disconnected');
       return;
     }
 
-    updateUI(currentAccounts, currentLastFill, currentStats, currentMaxAccounts, currentEnabled);
+    updateUI(currentAccounts, currentLastFill, currentStats, currentMaxAccounts, currentEnabled, currentAuthNotice);
     showToast('Disconnect failed');
   });
 });
@@ -447,7 +478,8 @@ enabledToggle.addEventListener('click', () => {
       currentLastFill,
       currentStats,
       currentMaxAccounts,
-      response.enabled
+      response.enabled,
+      currentAuthNotice
     );
     showToast(response.enabled ? 'Autofill on' : 'Autofill off');
   });
@@ -477,6 +509,10 @@ copyCodeBtn.addEventListener('click', async () => {
 document.addEventListener('click', (event) => {
   if (!settingsMenu.classList.contains('hidden') && !settingsMenu.parentElement.contains(event.target)) {
     settingsMenu.classList.add('hidden');
+  }
+
+  if (managingAccounts && !settingsBtn.closest('.panel').contains(event.target)) {
+    setManagingAccounts(false);
   }
 });
 

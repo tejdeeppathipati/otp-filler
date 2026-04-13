@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Privacy Policy - Codefill</title>
+  <meta name="description" content="Codefill privacy policy. No data collection, no servers, no tracking.">
+  <link rel="icon" href="../../icons/icon48.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300..700;1,9..40,300..700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #faf9f7;
+      --surface: #ffffff;
+      --surface-muted: #f5f5f4;
+      --ink: #1c1917;
+      --secondary: #57534e;
+      --muted: #a8a29e;
+      --border: rgba(28, 25, 23, 0.08);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b0b0c;
+        --surface: #141416;
+        --surface-muted: #1a1b1d;
+        --ink: #efefef;
+        --secondary: rgba(239,239,239,0.74);
+        --muted: rgba(239,239,239,0.5);
+        --border: rgba(255,255,255,0.07);
+      }
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    html {
+      font-family: "DM Sans", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    body { min-height: 100vh; }
+
+    .container {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 0 32px;
+    }
+
+    nav {
+      padding: 16px 32px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .nav-inner {
+      max-width: 760px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .nav-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--ink);
+    }
+
+    .nav-logo { width: 28px; height: 28px; border-radius: 8px; }
+
+    .nav-name {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    .content {
+      padding: 64px 0 88px;
+    }
+
+    h1 {
+      font-size: clamp(30px, 4vw, 40px);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      margin-bottom: 8px;
+    }
+
+    .updated {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 40px;
+    }
+
+    h2 {
+      font-size: 18px;
+      font-weight: 620;
+      letter-spacing: -0.02em;
+      margin-top: 40px;
+      margin-bottom: 10px;
+    }
+
+    p, li {
+      font-size: 14px;
+      color: var(--secondary);
+      line-height: 1.65;
+      margin-bottom: 12px;
+    }
+
+    ul {
+      padding-left: 20px;
+      margin-bottom: 12px;
+    }
+
+    li { margin-bottom: 6px; }
+
+    strong { color: var(--ink); font-weight: 600; }
+
+    a { color: var(--ink); }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.92em;
+      padding: 1px 5px;
+      border-radius: 6px;
+      background: var(--surface-muted);
+    }
+
+    .policy-card {
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      background: var(--surface);
+      padding: 28px 28px 32px;
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 24px 0;
+    }
+
+    .footer-copy {
+      font-size: 12px;
+      color: var(--muted);
+      text-align: center;
+    }
+
+    .footer-copy a {
+      color: var(--muted);
+      text-decoration: none;
+    }
+
+    .footer-copy a:hover { color: var(--ink); }
+  </style>
+</head>
+<body>
+
+  <nav>
+    <div class="nav-inner">
+      <a href="../" class="nav-brand">
+        <img src="../../icons/icon48.png" alt="Codefill" class="nav-logo">
+        <span class="nav-name">Codefill</span>
+      </a>
+    </div>
+  </nav>
+
+  <div class="container content">
+    <div class="policy-card">
+      <h1>Privacy Policy</h1>
+      <p class="updated">Last updated: April 12, 2026</p>
+
+      <h2>Summary</h2>
+      <p>Codefill does not collect, store, transmit, or sell your email content. Everything runs locally in your browser. There is no Codefill backend server.</p>
+
+      <h2>What data does Codefill access?</h2>
+      <p>When you connect a Google or Microsoft account, Codefill requests <strong>read-only</strong> access to your inbox:</p>
+      <ul>
+        <li><strong>Google:</strong> <code>gmail.readonly</code> and <code>userinfo.email</code></li>
+        <li><strong>Microsoft:</strong> <code>Mail.Read</code> and <code>User.Read</code></li>
+      </ul>
+      <p>These permissions allow Codefill to search recent emails for verification codes and verification links. It cannot send, delete, modify, or forward your emails.</p>
+
+      <h2>How is data processed?</h2>
+      <p>When a verification code input or magic-link page is detected on a website:</p>
+      <ul>
+        <li>Codefill checks your connected inboxes for recent messages.</li>
+        <li>It scans the email subject and body locally for verification codes or links.</li>
+        <li>If a likely match is found, it fills the current page or opens the verification link.</li>
+        <li>All processing happens locally in the browser extension service worker. <strong>No email content is sent to a Codefill server.</strong></li>
+      </ul>
+
+      <h2>What is stored?</h2>
+      <ul>
+        <li><strong>OAuth tokens</strong> are stored in browser storage on your device so connected inboxes can survive restarts.</li>
+        <li><strong>Lifetime stats</strong> such as fill count and estimated time saved are stored in local storage on your device.</li>
+        <li><strong>No email content</strong> is persisted. Emails are read in memory during a live verification flow and then discarded.</li>
+      </ul>
+
+      <h2>Third-party services</h2>
+      <p>The extension communicates only with:</p>
+      <ul>
+        <li><strong>Gmail API</strong> (<code>googleapis.com</code>) &mdash; to read emails from connected Google accounts.</li>
+        <li><strong>Microsoft Graph API</strong> (<code>graph.microsoft.com</code>) &mdash; to read emails from connected Microsoft accounts.</li>
+      </ul>
+      <p>The marketing website also loads Google Fonts for typography. No analytics, tracking pixels, or advertising networks are used.</p>
+
+      <h2>Data sharing</h2>
+      <p>Codefill does <strong>not</strong> share, sell, or transfer user email data to third parties.</p>
+
+      <h2>Permissions explained</h2>
+      <ul>
+        <li><strong>identity</strong> &mdash; Required for OAuth sign-in with Google and Microsoft.</li>
+        <li><strong>storage</strong> &mdash; Used to store connected account metadata and local usage stats.</li>
+        <li><strong>clipboardWrite / clipboardRead</strong> &mdash; Used as a fallback on sites that block direct autofill.</li>
+        <li><strong>Host permissions</strong> &mdash; Required to call <code>googleapis.com</code> and <code>graph.microsoft.com</code>.</li>
+      </ul>
+
+      <h2>Data retention</h2>
+      <p>Disconnecting an account removes its token immediately. Codefill does not keep a remote copy of your inbox data.</p>
+
+      <h2>Children's privacy</h2>
+      <p>Codefill is not directed at children under 13 and does not knowingly collect information from children.</p>
+
+      <h2>Changes to this policy</h2>
+      <p>If this policy changes, the updated version will be posted here with a new last-updated date.</p>
+
+      <h2>Contact</h2>
+      <p>Questions about this policy? Reach out at <a href="mailto:tpathipa9@gmail.com">tpathipa9@gmail.com</a>.</p>
+    </div>
+  </div>
+
+  <footer>
+    <div class="container">
+      <div class="footer-copy">
+        <a href="../">Codefill</a> &middot; Built by Tejdeep Pathipati &middot; &copy; <span id="currentYear"></span>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    document.getElementById('currentYear').textContent = new Date().getFullYear();
+  </script>
+
+</body>
+</html>

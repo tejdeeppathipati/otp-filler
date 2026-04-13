@@ -226,6 +226,43 @@
       padding: 14px;
     }
 
+    .auth-notice {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 11px 12px;
+      border-radius: var(--radius-md);
+      border: 1px solid rgba(231, 76, 60, 0.16);
+      background: rgba(231, 76, 60, 0.08);
+      color: var(--muted-strong);
+      box-shadow: var(--shadow-soft);
+    }
+
+    .auth-notice.hidden {
+      display: none;
+    }
+
+    .auth-notice-mark {
+      flex-shrink: 0;
+      width: 18px;
+      height: 18px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: #e74c3c;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1;
+    }
+
+    .auth-notice-copy {
+      font-size: 12px;
+      line-height: 1.45;
+      font-weight: 520;
+    }
+
     .panel-header {
       display: flex;
       align-items: center;
@@ -318,13 +355,29 @@
       background: linear-gradient(180deg, var(--panel-muted), transparent);
     }
 
+    .account-copy {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .account-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 999px;
+      flex-shrink: 0;
+      background: var(--success);
+      box-shadow: 0 0 0 3px var(--success-bg);
+    }
+
     .account-name {
       color: var(--ink);
       font-size: 12px;
       font-weight: 620;
       line-height: 1.2;
       letter-spacing: -0.01em;
-      word-break: break-all;
+      word-break: break-word;
     }
 
     .account-detail {
@@ -581,7 +634,7 @@
       <section class="topbar">
         <div class="brand">
           <div class="brand-copy">
-            <div class="brand-title">AutoVerify</div>
+            <div class="brand-title">Codefill</div>
           </div>
         </div>
 
@@ -612,6 +665,11 @@
       <section class="hero">
         <div class="hero-title" id="heroTitle">Connected</div>
         <p class="hero-summary" id="statusText">0 / 5</p>
+      </section>
+
+      <section class="auth-notice hidden" id="authNotice">
+        <span class="auth-notice-mark">!</span>
+        <p class="auth-notice-copy" id="authNoticeText">Inbox access expired. Connect again.</p>
       </section>
 
       <section class="panel hidden" id="detailsPanel">
