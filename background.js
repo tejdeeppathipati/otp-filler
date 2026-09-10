@@ -4,8 +4,8 @@
 // ============================================================
 // CONFIG
 // ============================================================
-const GOOGLE_CLIENT_ID = '52425761794-hscs6mnmcl10lt132qr62520ob07sc6c.apps.googleusercontent.com';
-const GOOGLE_CLIENT_SECRET = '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';
+const GOOGLE_CLIENT_ID = ;
+const GOOGLE_CLIENT_SECRET = ;
 const GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
   'https://www.googleapis.com/auth/userinfo.email'
